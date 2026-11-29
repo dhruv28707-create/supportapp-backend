@@ -49,12 +49,12 @@ describe('rateLimitService (Fix #1: no transaction contention)', () => {
 describe('messageService quota (Fix #1: atomic increment)', () => {
   it('consumeMessage increments and enforces the plan limit', async () => {
     mockDb.collection('subscriptions').doc('u1').set(
-      { plan: 'pro', messageCount: 79, lastResetAt: Date.now() - 1000, expiresAt: null },
+      { plan: 'pro', messageCount: 99, lastResetAt: Date.now() - 1000, expiresAt: null },
       { merge: false }
     );
 
     await consumeMessage('u1');
-    expect(mockDb.get('subscriptions/u1')!.messageCount).toBe(80);
+    expect(mockDb.get('subscriptions/u1')!.messageCount).toBe(100);
     expect(mockDb.get('subscriptions/u1')!.plan).toBe('pro');
 
     await expect(consumeMessage('u1')).rejects.toMatchObject({ name: 'LimitReachedError' });

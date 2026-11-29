@@ -8,7 +8,7 @@ import {
   AI_TIMEOUT_MS,
   CHAT_FALLBACK_STAGGER_MS,
   PLAN_CONFIG,
-  isPersonalityAllowed,
+  DEFAULT_PLAN,
   getRequiredPlan,
   getRetiredPersonalityLabel,
   isStrangerPersonality,
@@ -19,8 +19,11 @@ import { buildSystemPrompt, RELIGION_KEYS } from '../services/promptService';
 import {
   consumeMessage,
   getPlanState,
+  getNextRefreshAt,
+  isPersonaAllowedForState,
   UserMessageState,
 } from '../services/messageService';
+import { ensureAutoTrial } from '../services/autoTrailService';
 import { consumeRateLimit, RateLimitExceededError } from '../services/rateLimitService';
 import { db } from '../config/firebaseAdmin';
 import { AuthenticatedRequest } from '../middleware/authMiddleware';
@@ -700,6 +703,14 @@ async function handleChatSend(
   let planState: UserMessageState;
   try {
     planState = await getPlanState(uid, isDeveloper);
+    // A brand-new account may chat before the app ever fetched its plan:
+    // start its automatic 7-day trial now (only never-trialed free accounts
+    // reach this, so established users pay nothing extra).
+    if (!isDeveloper && planState.plan === DEFAULT_PLAN && !planState.trialUsed) {
+      if (await ensureAutoTrial(uid, req.user!.email, isDeveloper)) {
+        planState = await getPlanState(uid, isDeveloper);
+      }
+    }
   } catch (error) {
     console.error(`[chat uid=${uid}] Plan lookup failed:`, error);
     sendJson(res, 500, { error: 'Internal server error' });
@@ -707,15 +718,17 @@ async function handleChatSend(
   }
   const plan: PlanType = planState.plan;
   const tPlan = Date.now();
-  if (!isPersonalityAllowed(plan, personality)) {
+  if (!isPersonaAllowedForState(planState, personality)) {
+    // `requiredPlan` is only meaningful for old clients; the app now unlocks
+    // personas by subscribing to them individually.
     const requiredPlan = getRequiredPlan(personality) ?? 'pro';
-    const requiredLabel = requiredPlan === 'ultimate' ? 'Ultimate' : 'Pro';
     sendJson(res, 403, {
-      error: `The ${personality} personality requires the ${requiredLabel} plan. Upgrade to unlock it.`,
+      error: `The ${personality} personality isn't part of your plan. Subscribe to it to unlock it.`,
       code: 'persona_locked',
       plan,
       personality,
       requiredPlan,
+      subscribable: true,
     });
     return;
   }
@@ -742,7 +755,8 @@ async function handleChatSend(
     sendJson(res, 429, {
       limitReached: true,
       code: 'quota_exhausted',
-      nextRefreshAt: planState.lastResetAt + quotaConfig.refreshMs,
+      nextRefreshAt:
+        getNextRefreshAt(planState.plan, planState) ?? Date.now() + quotaConfig.refreshMs,
       showRefillTimer: true,
       messagesUsed: Math.max(0, planState.messageCount),
       messagesTotal: quotaConfig.limit,

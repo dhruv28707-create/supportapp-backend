@@ -13,6 +13,7 @@ import { deleteAccountHandler } from './routes/accountDelete';
 import { diagnoseHandler } from './routes/diagnose';
 import { trialStartHandler } from './routes/trialStart';
 import { plansHandler } from './routes/plans';
+import { pricingCatalogHandler, pricingQuoteHandler } from './routes/pricing';
 import { appConfigHandler } from './routes/appConfig';
 import { developerRouter } from './routes/developer';
 import { vercelLogDrainHandler } from './routes/vercelLogDrain';
@@ -114,6 +115,10 @@ export function createApp(): express.Express {
   app.get('/api/diagnose', diagnoseHandler);
 
   app.get('/api/plans', plansHandler);
+
+  // Per-persona pricing: public catalog + the exact amount for a selection.
+  app.get('/api/pricing', pricingCatalogHandler);
+  app.post('/api/pricing/quote', pricingQuoteHandler);
 
   // Public: min/latest app build numbers for the in-app update popup.
   app.get('/api/app-config', appConfigHandler);

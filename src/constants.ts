@@ -1,7 +1,15 @@
+/**
+ * Quota per plan.
+ *  - `rolling`:   the window starts at `lastResetAt` and refreshes `refreshMs`
+ *                 later no matter how much was used (free plan, unchanged).
+ *  - `threshold`: the refill countdown starts only once the user has used 75%
+ *                 of the allowance; `refreshMs` later the count resets to 0
+ *                 (Pro 3h, Ultimate 2h). Below 75% nothing ticks.
+ */
 export const PLAN_CONFIG = {
-  free: { limit: 20, refreshMs: 5 * 60 * 60 * 1000 },
-  pro: { limit: 80, refreshMs: 4 * 60 * 60 * 1000 },
-  ultimate: { limit: 200, refreshMs: 2 * 60 * 60 * 1000 },
+  free: { limit: 20, refreshMs: 5 * 60 * 60 * 1000, refillMode: 'rolling' },
+  pro: { limit: 100, refreshMs: 3 * 60 * 60 * 1000, refillMode: 'threshold' },
+  ultimate: { limit: 100, refreshMs: 2 * 60 * 60 * 1000, refillMode: 'threshold' },
 } as const;
 
 export type PlanType = keyof typeof PLAN_CONFIG;
@@ -161,6 +169,11 @@ export function tierToPlan(tier: string): PlanType | null {
 /** Fraction of quota used at/above which the refill countdown is surfaced. */
 export const QUOTA_REFILL_VISIBILITY_THRESHOLD = 0.75;
 
+/** Messages used at which the threshold-plan refill countdown starts (75%). */
+export function getRefillThresholdCount(limit: number): number {
+  return Math.ceil(limit * QUOTA_REFILL_VISIBILITY_THRESHOLD);
+}
+
 /** 0..1 fraction of the plan quota consumed (clamped). */
 export function getQuotaUsageFraction(messageCount: number, limit: number): number {
   if (limit <= 0) return 0;
@@ -180,11 +193,15 @@ export function shouldShowRefillTimer(
   return getQuotaUsageFraction(messageCount, limit) >= QUOTA_REFILL_VISIBILITY_THRESHOLD;
 }
 
-// Free trial: 5 days of Ultimate for new accounts, once ever. No auto-charge
-// (payments are one-time Razorpay orders); expiry downgrades to free and the
-// permanent `trialUsed` flag prevents another trial.
-export const ULTIMATE_TRIAL_DAYS = 5;
-export const ULTIMATE_TRIAL_MS = ULTIMATE_TRIAL_DAYS * 24 * 60 * 60 * 1000;
+// Free trial: 7 days of full Premium (Ultimate limits, all 8 personas),
+// granted AUTOMATICALLY to new accounts, once ever. No auto-charge (payments
+// are one-time Razorpay orders); expiry downgrades to free and the permanent
+// `trialUsed` flag prevents another trial.
+export const TRIAL_DAYS = 7;
+export const TRIAL_MS = TRIAL_DAYS * 24 * 60 * 60 * 1000;
+/** @deprecated names kept so existing imports/tests keep compiling. */
+export const ULTIMATE_TRIAL_DAYS = TRIAL_DAYS;
+export const ULTIMATE_TRIAL_MS = TRIAL_MS;
 export const TRIAL_PLAN: PlanType = 'ultimate';
 
 /** Default window (days) after signup during which a trial may be started. */
@@ -292,4 +309,14 @@ export function getPlanOptions(): PlanOption[] {
       false
     ),
   ];
+}
+
+/**
+ * Legacy all-persona tiers (`pro_monthly`, ...) on POST /api/payment-order.
+ * Stays on until the new frontend ships so old app builds keep working; set
+ * LEGACY_TIERS_ENABLED=false afterwards so the old bundles can't undercut
+ * per-persona pricing.
+ */
+export function areLegacyTiersEnabled(): boolean {
+  return String(process.env.LEGACY_TIERS_ENABLED ?? 'true').toLowerCase() !== 'false';
 }

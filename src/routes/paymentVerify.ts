@@ -7,6 +7,7 @@ import { razorpay } from '../services/razorpayClient';
 import {
   grantPlanAndMarkPaid,
   computeExpiresAtMs,
+  readPersonaList,
   PAYMENTS_COLLECTION,
 } from '../services/subscriptionService';
 import { tierToPlan } from '../constants';
@@ -110,6 +111,7 @@ export async function paymentVerifyHandler(req: AuthenticatedRequest, res: Respo
         plan,
         expiresAt: expiresAtMs ? new Date(expiresAtMs).toISOString() : null,
         alreadyVerified: true,
+        personas: readPersonaList(record.personas),
       });
       return;
     }
@@ -163,6 +165,7 @@ export async function paymentVerifyHandler(req: AuthenticatedRequest, res: Respo
       success: true,
       plan,
       expiresAt: expiresAtMs ? new Date(expiresAtMs).toISOString() : null,
+      personas: readPersonaList(record.personas),
     });
   } catch (error) {
     console.error('Payment verify error:', error);

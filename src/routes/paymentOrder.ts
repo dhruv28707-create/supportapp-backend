@@ -1,12 +1,22 @@
 import { Response } from 'express';
 import { db } from '../config/firebaseAdmin';
-import { TIER_PRICES, Tier } from '../constants';
+import { TIER_PRICES, Tier, areLegacyTiersEnabled, tierToPlan } from '../constants';
+import {
+  PricingConfigError,
+  PricingInputError,
+  Quote,
+  calculateQuote,
+} from '../config/pricing';
 import { AuthenticatedRequest } from '../middleware/authMiddleware';
 import { consumeRateLimit, RateLimitExceededError } from '../services/rateLimitService';
 import { enforceOrderIpThrottle } from '../services/chatClientThrottle';
 import { extractClientIp } from '../utils/request';
 import { razorpay } from '../services/razorpayClient';
-import { PAYMENTS_COLLECTION } from '../services/subscriptionService';
+import {
+  PAYMENTS_COLLECTION,
+  SUBSCRIPTIONS_COLLECTION,
+  normalizeStatus,
+} from '../services/subscriptionService';
 import { isDeveloperAccount } from '../services/developerService';
 import { logAppEvent, writeAppLog } from '../services/logService';
 
@@ -31,12 +41,46 @@ export async function paymentOrderHandler(req: AuthenticatedRequest, res: Respon
     return;
   }
 
-  const { tier } = (req.body || {}) as { tier?: unknown };
+  const body = (req.body || {}) as { tier?: unknown; personas?: unknown; plan?: unknown; period?: unknown };
 
-  // Tier allowlisted; price resolved server-side, never from the client.
-  if (typeof tier !== 'string' || !(TIER_PRICES as Record<string, number>)[tier]) {
-    res.status(400).json({ error: 'Invalid tier' });
-    return;
+  // New flow: { personas, plan, period }. The amount is computed here from the
+  // server price table (sum of the selected personas) — never from the client.
+  // Legacy flow: { tier } (all-persona bundles), until LEGACY_TIERS_ENABLED=false.
+  let quote: Quote | null = null;
+  let tier: string;
+  let amount: number;
+
+  if (body.personas !== undefined) {
+    try {
+      quote = calculateQuote(body.personas, body.plan, body.period);
+    } catch (error) {
+      if (error instanceof PricingInputError) {
+        res.status(400).json({ error: error.message, code: error.code });
+        return;
+      }
+      if (error instanceof PricingConfigError) {
+        console.error('[payment-order] Price table misconfigured:', error.message);
+        res.status(503).json({ error: 'Pricing is temporarily unavailable', code: 'pricing_misconfigured' });
+        return;
+      }
+      throw error;
+    }
+    tier = quote.tier;
+    amount = quote.totalPaise;
+  } else {
+    if (typeof body.tier !== 'string' || !(TIER_PRICES as Record<string, number>)[body.tier]) {
+      res.status(400).json({ error: 'Invalid tier' });
+      return;
+    }
+    if (!areLegacyTiersEnabled()) {
+      res.status(400).json({
+        error: 'Please update the app to subscribe.',
+        code: 'update_required',
+      });
+      return;
+    }
+    tier = body.tier;
+    amount = TIER_PRICES[tier as Tier];
   }
 
   const startedAt = Date.now();
@@ -90,8 +134,34 @@ export async function paymentOrderHandler(req: AuthenticatedRequest, res: Respon
     console.error('[payment-order] Pending-order check failed (allowing request):', error);
   }
 
+  // Adding personas to a running paid term keeps that term's plan: buying
+  // Pro personas on top of Ultimate (or the reverse) would silently change
+  // what the user already paid for.
+  if (quote) {
+    try {
+      const subSnap = await db.collection(SUBSCRIPTIONS_COLLECTION).doc(uid).get();
+      const sub = subSnap.exists ? subSnap.data() || {} : {};
+      const runningPlan = tierToPlan(`${String(sub.plan)}_monthly`);
+      const termRunning =
+        runningPlan !== null &&
+        normalizeStatus(sub.status) === 'active' &&
+        sub.isTrial !== true &&
+        typeof sub.expiresAt === 'number' &&
+        sub.expiresAt > Date.now();
+      if (termRunning && runningPlan !== quote.plan) {
+        res.status(409).json({
+          error: `You have an active ${runningPlan} subscription. Add personalities on the same plan, or wait until it ends to switch.`,
+          code: 'plan_mismatch',
+          currentPlan: runningPlan,
+        });
+        return;
+      }
+    } catch (error) {
+      console.error('[payment-order] Active-term check failed (allowing request):', error);
+    }
+  }
+
   try {
-    const amount = TIER_PRICES[tier as Tier];
     const order = await razorpay.orders.create({
       amount,
       currency: 'INR', // fixed — no client-supplied currency
@@ -101,6 +171,8 @@ export async function paymentOrderHandler(req: AuthenticatedRequest, res: Respon
       `[payment-order] Razorpay order created in ${Date.now() - startedAt}ms (uid=${uid.slice(0, 8)})`
     );
 
+    // The stored amount is what verify/webhook later compare the captured
+    // payment against, so charge and record can never drift apart.
     await db.collection(PAYMENTS_COLLECTION).doc(order.id).set({
       uid,
       tier,
@@ -108,6 +180,15 @@ export async function paymentOrderHandler(req: AuthenticatedRequest, res: Respon
       currency: 'INR',
       status: 'pending',
       createdAt: new Date(),
+      ...(quote
+        ? {
+            kind: 'personas',
+            plan: quote.plan,
+            period: quote.period,
+            personas: quote.personas,
+            lines: quote.lines,
+          }
+        : {}),
     });
 
     logAppEvent({
@@ -116,13 +197,14 @@ export async function paymentOrderHandler(req: AuthenticatedRequest, res: Respon
       uid,
       status: 200,
       durationMs: Date.now() - startedAt,
-      detail: { tier, orderId: order.id, amount: order.amount },
+      detail: { tier, orderId: order.id, amount: order.amount, personas: quote?.personas },
     });
 
     res.json({
       orderId: order.id,
       amount: order.amount,
       currency: 'INR',
+      ...(quote ? { personas: quote.personas, plan: quote.plan, period: quote.period } : {}),
       // Public checkout key (never the secret).
       keyId: process.env.RAZORPAY_KEY_ID,
     });

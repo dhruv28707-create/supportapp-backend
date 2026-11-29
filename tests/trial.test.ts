@@ -17,6 +17,8 @@ const app = createApp();
 
 beforeEach(() => {
   resetAll();
+  // This file is about NEW accounts: the global default is an established one.
+  oldAccount(0);
 });
 
 function oldAccount(daysAgo: number): void {
@@ -32,7 +34,7 @@ describe('POST /api/trial/start', () => {
     expect(res.status).toBe(401);
   });
 
-  it('grants 5 days of Ultimate to a new account', async () => {
+  it('grants 7 days of Premium to a new account', async () => {
     primeAuth('u1');
 
     const res = await request(app).post('/api/trial/start').set(authHeader());
@@ -52,7 +54,7 @@ describe('POST /api/trial/start', () => {
       isTrial: true,
       trialUsed: true,
     });
-    // Trial end ~5 days out (allow scheduling slack).
+    // Trial end ~7 days out (allow scheduling slack).
     const delta = Number(sub?.expiresAt) - Date.now();
     expect(delta).toBeGreaterThan((ULTIMATE_TRIAL_DAYS * 86400000) - 60000);
     expect(delta).toBeLessThanOrEqual(ULTIMATE_TRIAL_DAYS * 86400000);
@@ -253,7 +255,8 @@ describe('trial eligibility hint caching (no Identity Toolkit call per request)'
 
     const first = await request(app).get('/api/user/plan').set(authHeader());
     expect(first.status).toBe(200);
-    expect(first.body.trialAvailable).toBe(true);
+    // The trial now starts by itself on first contact.
+    expect(first.body).toMatchObject({ isTrial: true, plan: 'ultimate', trialAvailable: false });
     // Exactly one Auth read, then the value is cached server-side in the
     // client-untouchable subscriptions doc.
     expect(mockAuth.getUser).toHaveBeenCalledTimes(1);
@@ -261,7 +264,7 @@ describe('trial eligibility hint caching (no Identity Toolkit call per request)'
 
     for (let i = 0; i < 5; i++) {
       const res = await request(app).get('/api/user/plan').set(authHeader());
-      expect(res.body.trialAvailable).toBe(true);
+      expect(res.body.isTrial).toBe(true);
     }
     // Hammering the plan endpoint never calls auth.getUser again.
     expect(mockAuth.getUser).toHaveBeenCalledTimes(1);

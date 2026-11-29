@@ -129,7 +129,9 @@ Current plan and quota state. **Auth required.**
 
 `isTrial`/`trialEndsAt` describe an active 5-day Ultimate trial; `trialUsed` is permanent (true once the account has ever trialed); `trialAvailable` is the client hint for showing the "Start free trial" CTA (only true for a free account that is still new and has never trialed — the trial endpoint re-checks server-side).
 
-Plan limits (`src/constants.ts`): free 20 msgs / 5h · pro 80 / 4h · ultimate 200 / 2h.
+Plan limits (`src/constants.ts`): free 20 msgs / 5h (rolling window) · Pro 100 msgs, refills 3h after usage hits 75% · Ultimate 100 msgs, refills 2h after usage hits 75%. On Pro/Ultimate `nextRefreshAt`/`refillInMs` are `null` until the countdown starts (at the 75th message); `showRefillTimer` is true while it runs.
+
+Premium-redesign fields on `/api/user/plan` and `/api/user/usage`: `trialDaysRemaining`, `subscribedPersonas`, `accessiblePersonas`, `period`, `refillThresholdMessages`, `refillStartedAt`. `trialAvailable` is always `false` now (the trial is automatic).
 
 ### GET /api/user/usage
 
@@ -164,7 +166,15 @@ Public pricing catalog for the post-trial choice cards. No auth.
 
 Render each option as a card. Paid cards pass `tier` to `POST /api/payment-order`; the free card needs no request (the account is already on free once the trial ends). Prices come from `TIER_PRICES`, so the shown amount always matches what the server charges. Each option also includes `description`, `highlights`, `messageLimit`, and `refreshHours` for rendering.
 
-### POST /api/trial/start
+### Automatic 7-day trial
+
+Every new account gets 7 days of full Premium (Ultimate limits, all 8 personas) automatically, once ever — no call needed. The backend grants it on the account's first authenticated `GET /api/user/plan`, `GET /api/user/usage` or `POST /api/chat`, using the immutable Firebase creation time (window: `TRIAL_ELIGIBILITY_WINDOW_DAYS`, default 7) and the same `trialGuards` anti-churn ledger as before. After 7 days the account drops to free and the app shows the personality picker.
+
+### GET /api/pricing · POST /api/pricing/quote
+
+Public. `GET /api/pricing` returns each persona's price per plan (`pro`/`ultimate`) and period (`monthly`/`yearly`). `POST /api/pricing/quote` with `{ "personas": ["Father","Guide"], "plan": "pro", "period": "monthly" }` returns the exact total `POST /api/payment-order` will charge. Prices come from the `PERSONA_PRICING_JSON` env var (paise; see `src/config/pricingDefaults.ts` for the shape and the PLACEHOLDER defaults). An invalid table returns 503 instead of guessing.
+
+### POST /api/trial/start (deprecated)
 
 Start the **5-day Ultimate free trial**. **Auth required.** New accounts only; once per account, ever. No payment or Razorpay order is involved.
 

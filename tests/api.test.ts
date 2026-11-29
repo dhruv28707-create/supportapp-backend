@@ -125,7 +125,7 @@ describe('Chat endpoints (the 404 regression)', () => {
 
     expect(res.status).toBe(503);
     expect(res.body.code).toBe('ai_upstream_error');
-    expect(mockDb.get('subscriptions/u1')).toBeUndefined();
+    expect(mockDb.get('subscriptions/u1')?.messageCount).toBeUndefined();
   });
 
   it('rejects an exhausted quota instantly without calling AI', async () => {
@@ -205,7 +205,7 @@ describe('Chat endpoints (the 404 regression)', () => {
     expect(res.body.code).toBe('persona_locked');
     expect(res.body.requiredPlan).toBe('pro');
     expect(mockFetch).not.toHaveBeenCalled();
-    expect(mockDb.get('subscriptions/u1')).toBeUndefined();
+    expect(mockDb.get('subscriptions/u1')?.messageCount).toBeUndefined();
   });
 
   it('returns 400 on invalid personality', async () => {
@@ -320,11 +320,14 @@ describe('GET /api/user/plan', () => {
     const res = await request(app).get('/api/user/plan').set(authHeader());
     expect(res.status).toBe(200);
     expect(res.body.plan).toBe('pro');
-    expect(res.body.messagesRemaining).toBe(70);
+    expect(res.body.messagesRemaining).toBe(90);
     expect(res.body.isLimitReached).toBe(false);
     expect(res.body.expiresAt).toBeNull();
-    expect(typeof res.body.refillInMs).toBe('number');
-    expect(res.body.refreshHours).toBe(4);
+    // Pro refill countdown (3h) only starts once 75% of the allowance is used.
+    expect(res.body.refillInMs).toBeNull();
+    expect(res.body.nextRefreshAt).toBeNull();
+    expect(res.body.showRefillTimer).toBe(false);
+    expect(res.body.refreshHours).toBe(3);
   });
 
   it('downgrades an expired paid plan to free', async () => {

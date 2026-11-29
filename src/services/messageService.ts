@@ -1,5 +1,13 @@
 import { db } from '../config/firebaseAdmin';
-import { PLAN_CONFIG, PlanType, DEFAULT_PLAN, LimitReachedError } from '../constants';
+import {
+  PLAN_CONFIG,
+  PlanType,
+  DEFAULT_PLAN,
+  LimitReachedError,
+  PERSONALITIES,
+  isPersonalityAllowed,
+  getRefillThresholdCount,
+} from '../constants';
 import { SUBSCRIPTIONS_COLLECTION, PAYMENTS_COLLECTION } from './subscriptionService';
 
 export interface UserMessageState {
@@ -18,6 +26,15 @@ export interface UserMessageState {
   isDeveloper: boolean;
   /** Developer accounts are never quota-limited. */
   unlimited: boolean;
+  /** Personas the user bought (empty for free, trial and legacy plan-wide grants). */
+  personas: string[];
+  /** Billing period of the current paid term, else null. */
+  period: 'monthly' | 'yearly' | null;
+  /**
+   * When the refill countdown started (epoch ms), else null. Threshold plans
+   * (Pro/Ultimate) start it when usage first reaches 75% of the allowance.
+   */
+  refillStartedAt: number | null;
 }
 
 interface SubscriptionState {
@@ -30,6 +47,9 @@ interface SubscriptionState {
   trialUsed: boolean;
   isDeveloper: boolean;
   unlimited: boolean;
+  personas: string[];
+  period: 'monthly' | 'yearly' | null;
+  refillStartedAt: number | null;
 }
 
 /** Plan reported for developer accounts; all personas are unlocked. */
@@ -46,6 +66,9 @@ function developerSubscriptionState(): SubscriptionState {
     trialUsed: false,
     isDeveloper: true,
     unlimited: true,
+    personas: [],
+    period: null,
+    refillStartedAt: null,
   };
 }
 
@@ -87,6 +110,11 @@ function normalizeState(data: Record<string, unknown>): SubscriptionState {
     trialUsed: data.trialUsed === true,
     isDeveloper: data.isDeveloper === true || data.developer === true,
     unlimited: data.unlimited === true,
+    personas: Array.isArray(data.personas)
+      ? data.personas.filter((p): p is string => typeof p === 'string')
+      : [],
+    period: data.period === 'monthly' || data.period === 'yearly' ? data.period : null,
+    refillStartedAt: toEpochMs(data.refillStartedAt),
   };
 }
 
@@ -163,6 +191,9 @@ async function resolveSubscriptionState(
     trialUsed: false,
     isDeveloper: false,
     unlimited: false,
+    personas: [],
+    period: null,
+    refillStartedAt: null,
   };
 }
 
@@ -197,13 +228,124 @@ function applyExpiry(state: SubscriptionState, now: number): SubscriptionState {
       messageCount: 0,
       isTrial: false,
       trialEndsAt: null,
+      // Bought personas must not survive expiry: a later purchase would
+      // otherwise silently re-grant them.
+      personas: [],
+      period: null,
+      refillStartedAt: null,
     };
   }
   return state;
 }
 
+/** Next refill instant (epoch ms), or null while a threshold plan's countdown hasn't started. */
+export function getNextRefreshAt(
+  plan: PlanType,
+  state: { lastResetAt: number; refillStartedAt: number | null }
+): number | null {
+  const config = PLAN_CONFIG[plan];
+  if (config.refillMode === 'threshold') {
+    return state.refillStartedAt === null ? null : state.refillStartedAt + config.refreshMs;
+  }
+  return state.lastResetAt + config.refreshMs;
+}
+
+/**
+ * Applies the quota window rules to a state, without writing:
+ *  - rolling (free): refresh once `refreshMs` passed since `lastResetAt`.
+ *  - threshold (Pro/Ultimate): the countdown starts when usage reaches 75%
+ *    of the allowance (this also self-heals states written before this rule
+ *    existed) and, once `refreshMs` has passed, the count resets to 0.
+ * `changed` tells callers whether the stored doc is now out of date.
+ */
+function rollQuota(
+  state: SubscriptionState,
+  now: number
+): { state: SubscriptionState; changed: boolean } {
+  const config = PLAN_CONFIG[state.plan];
+  let { messageCount, lastResetAt, refillStartedAt } = state;
+  let changed = false;
+
+  if (config.refillMode === 'threshold') {
+    if (refillStartedAt === null && messageCount >= getRefillThresholdCount(config.limit)) {
+      refillStartedAt = now;
+      changed = true;
+    }
+    if (refillStartedAt !== null && now >= refillStartedAt + config.refreshMs) {
+      messageCount = 0;
+      refillStartedAt = null;
+      lastResetAt = now;
+      changed = true;
+    }
+  } else if (now - lastResetAt >= config.refreshMs) {
+    messageCount = 0;
+    lastResetAt = now;
+    refillStartedAt = null;
+    changed = true;
+  }
+
+  return { state: { ...state, messageCount, lastResetAt, refillStartedAt }, changed };
+}
+
+/** Fields persisted whenever quota or plan state changes (merge write). */
+function persistedFields(state: SubscriptionState, now: number): Record<string, unknown> {
+  return {
+    plan: state.plan,
+    expiresAt: state.expiresAt,
+    messageCount: state.messageCount,
+    lastResetAt: state.lastResetAt,
+    refillStartedAt: state.refillStartedAt,
+    personas: state.personas,
+    period: state.period,
+    updatedAt: now,
+    isTrial: state.isTrial,
+    trialEndsAt: state.trialEndsAt,
+  };
+}
+
+/**
+ * Whether the user may chat with `personality` right now. Server-side source
+ * of truth for persona access:
+ *  - developers: every persona
+ *  - free plan:  the free personas only
+ *  - trial:      all personas
+ *  - bought personas (`personas` list): free personas + the bought ones
+ *  - legacy plan-wide grants (no list): the old plan-rank rule, so users who
+ *    paid before per-persona pricing keep exactly what they bought
+ */
+export function isPersonaAllowedForState(
+  state: Pick<UserMessageState, 'plan' | 'isTrial' | 'isDeveloper' | 'unlimited' | 'personas'>,
+  personality: string
+): boolean {
+  if (!(PERSONALITIES as readonly string[]).includes(personality)) return false;
+  if (state.isDeveloper || state.unlimited) return true;
+  if (state.plan === DEFAULT_PLAN) return isPersonalityAllowed(DEFAULT_PLAN, personality);
+  if (state.isTrial) return true;
+  if (state.personas.length > 0) {
+    return isPersonalityAllowed(DEFAULT_PLAN, personality) || state.personas.includes(personality);
+  }
+  return isPersonalityAllowed(state.plan, personality);
+}
+
 // Plan-state reads are always fresh from Firestore (no cache), so every
 // serverless instance sees coherent state.
+
+function toMessageState(state: SubscriptionState): UserMessageState {
+  return {
+    plan: state.plan,
+    messageCount: state.messageCount,
+    lastResetAt: state.lastResetAt,
+    expiresAt: state.expiresAt,
+    isTrial: state.isTrial,
+    trialEndsAt: state.trialEndsAt,
+    trialUsed: state.trialUsed,
+    isDeveloper: state.isDeveloper,
+    unlimited: state.unlimited,
+    personas: state.personas,
+    period: state.period,
+    refillStartedAt: state.refillStartedAt,
+  };
+}
 
 /**
  * Effective plan (expiry applied, window refreshed) without consuming
@@ -218,26 +360,8 @@ export async function getPlanState(
   const now = Date.now();
   const state = applyExpiry(await loadSubscriptionState(uid), now);
   if (state.isDeveloper || state.unlimited) return developerMessageState();
-  const config = PLAN_CONFIG[state.plan];
 
-  let messageCount = state.messageCount;
-  let lastResetAt = state.lastResetAt;
-  if (now - lastResetAt >= config.refreshMs) {
-    messageCount = 0;
-    lastResetAt = now;
-  }
-
-  return {
-    plan: state.plan,
-    messageCount,
-    lastResetAt,
-    expiresAt: state.expiresAt,
-    isTrial: state.isTrial,
-    trialEndsAt: state.trialEndsAt,
-    trialUsed: state.trialUsed,
-    isDeveloper: state.isDeveloper,
-    unlimited: state.unlimited,
-  };
+  return toMessageState(rollQuota(state, now).state);
 }
 
 /**
@@ -250,6 +374,10 @@ export async function getPlanState(
  * after another and the plan cap is a true hard cap — a burst of any size can
  * never push messageCount past the limit. The pre-AI gate in /chat is only a
  * fast-fail hint, never the enforcement point.
+ *
+ * On Pro/Ultimate, the transaction that takes usage to 75% of the allowance
+ * also stamps `refillStartedAt`; the refill countdown (3h / 2h) runs from
+ * that instant, entirely server-side.
  */
 export async function consumeMessage(
   uid: string,
@@ -260,72 +388,64 @@ export async function consumeMessage(
   const now = Date.now();
   const subRef = db.collection(SUBSCRIPTIONS_COLLECTION).doc(uid);
 
-  await db.runTransaction(async (tx) => {
-    const rawState = await resolveSubscriptionState((reference) => tx.get(reference), uid, now);
-    const state = applyExpiry(rawState, now);
-    // Premium state arrived mid-flight (grant or developer flag racing this
-    // consume): never write a counter for it.
-    if (state.isDeveloper || state.unlimited) return;
+  const blocked = await db.runTransaction(
+    async (tx): Promise<{ nextRefreshAt: number; plan: PlanType } | null> => {
+      const rawState = await resolveSubscriptionState((reference) => tx.get(reference), uid, now);
+      const expired = applyExpiry(rawState, now);
+      // Premium state arrived mid-flight (grant or developer flag racing this
+      // consume): never write a counter for it.
+      if (expired.isDeveloper || expired.unlimited) return null;
 
-    // getPlanState's window-refresh would mask whether the stored window
-    // actually rolled over, so decision state is derived from the raw doc.
-    const config = PLAN_CONFIG[state.plan];
-    const downgraded = state.plan !== rawState.plan || state.expiresAt !== rawState.expiresAt;
+      const downgraded = expired.plan !== rawState.plan || expired.expiresAt !== rawState.expiresAt;
+      const { state, changed } = rollQuota(expired, now);
+      const config = PLAN_CONFIG[state.plan];
 
-    let count = state.messageCount;
-    let resetAt = state.lastResetAt;
-    const windowExpired = now - resetAt >= config.refreshMs;
-    if (windowExpired) {
-      count = 0;
-      resetAt = now;
-    }
-
-    // Hard cap on the fresh in-transaction read: this comparison can never
-    // be bypassed by another request reading a stale count, because the
-    // write only commits with this read's snapshot.
-    if (count >= config.limit) {
-      throw new LimitReachedError(resetAt + config.refreshMs, state.plan);
-    }
-
-    if (windowExpired || downgraded) {
-      // Persist the reset with an explicit count of 1: increment(1) would
-      // keep growing from the stale stored value instead of resetting.
-      tx.set(
-        subRef,
-        {
+      // Hard cap on the fresh in-transaction read: this comparison can never
+      // be bypassed by another request reading a stale count, because the
+      // write only commits with this read's snapshot.
+      if (state.messageCount >= config.limit) {
+        // Persist a self-healed countdown / downgrade even though we refuse.
+        if (changed || downgraded) {
+          tx.set(subRef, persistedFields(state, now), { merge: true });
+        }
+        return {
+          nextRefreshAt: getNextRefreshAt(state.plan, state) ?? now + config.refreshMs,
           plan: state.plan,
-          expiresAt: state.expiresAt,
-          messageCount: 1,
-          lastResetAt: resetAt,
-          updatedAt: now,
-          // `state` is post-applyExpiry: an expired trial is already cleared
-          // here (isTrial false / trialEndsAt null) while trialUsed persists.
-          isTrial: state.isTrial,
-          trialEndsAt: state.trialEndsAt,
-        },
-        { merge: true }
-      );
-    } else {
-      const fields: Record<string, unknown> = {
-        plan: state.plan,
-        messageCount: count + 1,
-        updatedAt: now,
-      };
+        };
+      }
+
+      const messageCount = state.messageCount + 1;
+      let { refillStartedAt } = state;
+      if (
+        config.refillMode === 'threshold' &&
+        refillStartedAt === null &&
+        messageCount >= getRefillThresholdCount(config.limit)
+      ) {
+        refillStartedAt = now;
+      }
+
+      // Explicit full write (not increment): a rolled window must persist
+      // count N+1 from the fresh base, not grow the stale stored value.
+      const next: SubscriptionState = { ...state, messageCount, refillStartedAt };
+      const fields = persistedFields(next, now);
       if (state.plan === DEFAULT_PLAN) {
         fields.expiresAt = null;
         fields.isTrial = false;
         fields.trialEndsAt = null;
       }
       tx.set(subRef, fields, { merge: true });
+      return null;
     }
-  });
+  );
 
+  if (blocked) throw new LimitReachedError(blocked.nextRefreshAt, blocked.plan);
   return { success: true };
 }
 
 /**
  * Read path for GET /api/user/plan: current state, persisting a rolled-over
- * window or expiry downgrade best-effort so other endpoints see it too.
+ * window, started countdown or expiry downgrade best-effort so other
+ * endpoints see it too.
  */
 export async function checkAndResetOnly(
   uid: string,
@@ -335,68 +455,22 @@ export async function checkAndResetOnly(
 
   const now = Date.now();
   const raw = await loadSubscriptionState(uid);
-  const state = applyExpiry(raw, now);
-  if (state.isDeveloper || state.unlimited) return developerMessageState();
-  const config = PLAN_CONFIG[state.plan];
-  const downgraded = state.plan !== raw.plan || state.expiresAt !== raw.expiresAt;
+  const expired = applyExpiry(raw, now);
+  if (expired.isDeveloper || expired.unlimited) return developerMessageState();
 
-  let { messageCount, lastResetAt } = state;
+  const downgraded = expired.plan !== raw.plan || expired.expiresAt !== raw.expiresAt;
+  const { state, changed } = rollQuota(expired, now);
 
-  if (now - lastResetAt >= config.refreshMs) {
-    messageCount = 0;
-    lastResetAt = now;
+  if (changed || downgraded) {
     try {
       await db
         .collection(SUBSCRIPTIONS_COLLECTION)
         .doc(uid)
-        .set(
-          {
-            plan: state.plan,
-            expiresAt: state.expiresAt,
-            messageCount: 0,
-            lastResetAt,
-            updatedAt: now,
-            isTrial: state.isTrial,
-            trialEndsAt: state.trialEndsAt,
-          },
-          { merge: true }
-        );
+        .set(persistedFields(state, now), { merge: true });
     } catch (error) {
-      console.error(`[quota] Window reset write failed uid=${uid.slice(0, 8)}:`, error);
-    }
-  } else if (downgraded) {
-    // Persist the expiry downgrade and reset quota to 0 for the free plan.
-    messageCount = 0;
-    try {
-      await db
-        .collection(SUBSCRIPTIONS_COLLECTION)
-        .doc(uid)
-        .set(
-          {
-            plan: state.plan,
-            expiresAt: state.expiresAt,
-            messageCount: 0,
-            lastResetAt: state.lastResetAt,
-            updatedAt: now,
-            isTrial: state.isTrial,
-            trialEndsAt: state.trialEndsAt,
-          },
-          { merge: true }
-        );
-    } catch (error) {
-      console.error(`[quota] Expiry downgrade write failed uid=${uid.slice(0, 8)}:`, error);
+      console.error(`[quota] State persist failed uid=${uid.slice(0, 8)}:`, error);
     }
   }
 
-  return {
-    plan: state.plan,
-    messageCount,
-    lastResetAt,
-    expiresAt: state.expiresAt,
-    isTrial: state.isTrial,
-    trialEndsAt: state.trialEndsAt,
-    trialUsed: state.trialUsed,
-    isDeveloper: state.isDeveloper,
-    unlimited: state.unlimited,
-  };
+  return toMessageState(state);
 }

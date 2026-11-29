@@ -70,6 +70,11 @@ export function normalizeStatus(value: unknown): SubscriptionStatus {
   return value === 'cancelled' ? 'cancelled' : 'active';
 }
 
+/** Reads a stored persona list defensively (anything else -> []). */
+export function readPersonaList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((p): p is string => typeof p === 'string') : [];
+}
+
 /** Expiry timestamp (ms) for a tier — 1 year for yearly, 1 month otherwise. */
 export function computeExpiresAtMs(
   tier: string,
@@ -116,6 +121,7 @@ export async function grantPlanAndMarkPaid(
 
   const grantedPlan = await db.runTransaction(async (tx) => {
     const paySnap = await tx.get(payRef);
+    const subSnap = await tx.get(subRef);
     const record: DocumentData = paySnap.exists ? paySnap.data() || {} : {};
 
     // Idempotency: a concurrent path already granted this order. Ownership
@@ -138,6 +144,25 @@ export async function grantPlanAndMarkPaid(
     const effectivePlan = tierToPlan(recordTier) ?? plan;
     const expiresAt = computeExpiresAtMs(recordTier);
 
+    // Per-persona orders carry the bought personas. They are merged with
+    // personas from a still-running paid term of the same plan (the order
+    // handler refuses a plan mismatch), so adding a persona never drops one.
+    const boughtPersonas = readPersonaList(record.personas);
+    const current: DocumentData = subSnap.exists ? subSnap.data() || {} : {};
+    const termStillRunning =
+      current.plan === effectivePlan &&
+      normalizeStatus(current.status) === 'active' &&
+      current.isTrial !== true &&
+      typeof current.expiresAt === 'number' &&
+      current.expiresAt > now;
+    const personas =
+      boughtPersonas.length > 0
+        ? Array.from(
+            new Set([...(termStillRunning ? readPersonaList(current.personas) : []), ...boughtPersonas])
+          )
+        : [];
+    const period: 'monthly' | 'yearly' = recordTier.endsWith('_yearly') ? 'yearly' : 'monthly';
+
     const paidFields: PaidPaymentFields = {
       status: 'paid',
       razorpay_payment_id: paymentId ?? null,
@@ -158,6 +183,11 @@ export async function grantPlanAndMarkPaid(
       lastResetAt: now,
       updatedAt: now,
       lastOrderId: orderId,
+      // Bought personas (empty array = legacy plan-wide grant). A fresh paid
+      // term always restarts the quota and its refill countdown.
+      personas,
+      period,
+      refillStartedAt: null,
       // A purchase replaces trial state; `trialUsed` is preserved by the
       // merge so a second trial can never start after subscribing.
       isTrial: false,
@@ -200,6 +230,9 @@ export async function cancelUserSubscription(uid: string): Promise<boolean> {
       lastOrderId: typeof data.lastOrderId === 'string' ? data.lastOrderId : null,
       cancelledAt: new Date(now),
       updatedAt: now,
+      personas: [],
+      period: null,
+      refillStartedAt: null,
       // Cancelling a trial ends it; `trialUsed` stays true (merge preserves it).
       isTrial: false,
       trialEndsAt: null,
@@ -231,7 +264,7 @@ export interface TrialGrant {
 }
 
 /**
- * Grants the 5-day Ultimate trial, transactionally. The transaction makes
+ * Grants the 7-day Premium trial, transactionally. The transaction makes
  * the one-trial-per-account guard atomic under concurrent calls and also
  * backs the guard by durable `trialGuards` docs (uid-keyed + email-keyed)
  * that survive account deletion, so deleting and re-signing up can never
@@ -317,6 +350,10 @@ export async function startUltimateTrial(
         messageCount: 0,
         lastResetAt: now,
         updatedAt: now,
+        // Trial opens every persona, so no list; fresh quota countdown.
+        personas: [],
+        period: null,
+        refillStartedAt: null,
       },
       { merge: true }
     );

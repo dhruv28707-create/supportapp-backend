@@ -91,6 +91,6 @@ describe('chatSendHandler disconnect detection', () => {
 
     // No reply is delivered and no quota is burned for a reply nobody saw.
     expect(res.payload).toBeNull();
-    expect(mockDb.get('subscriptions/u1')).toBeUndefined();
+    expect(mockDb.get('subscriptions/u1')?.messageCount).toBeUndefined();
   });
 });

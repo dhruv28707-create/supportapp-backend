@@ -118,11 +118,12 @@ export function resetAll(): void {
   mockAuth.getUser.mockReset();
   mockAuth.listUsers.mockReset();
   mockAuth.listUsers.mockResolvedValue({ users: [], pageToken: undefined });
-  // Default: a brand-new account, so trial eligibility passes unless a test
-  // overrides creationTime to simulate an old account.
+  // Default: an ESTABLISHED account (30 days old), so it is outside the
+  // automatic 7-day trial window and behaves like a normal free user. Tests
+  // of the auto-trial override creationTime with a fresh account.
   mockAuth.getUser.mockResolvedValue({
     uid: 'u1',
-    metadata: { creationTime: new Date().toISOString() },
+    metadata: { creationTime: new Date(Date.now() - 30 * 86400000).toISOString() },
   });
   mockAppCheck.verifyToken.mockReset();
   mockRazorpayOrdersCreate.mockReset();
