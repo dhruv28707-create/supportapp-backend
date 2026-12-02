@@ -129,7 +129,7 @@ Current plan and quota state. **Auth required.**
 
 `isTrial`/`trialEndsAt` describe an active 5-day Ultimate trial; `trialUsed` is permanent (true once the account has ever trialed); `trialAvailable` is the client hint for showing the "Start free trial" CTA (only true for a free account that is still new and has never trialed — the trial endpoint re-checks server-side).
 
-Plan limits (`src/constants.ts`): free 20 msgs / 5h (rolling window) · Pro 100 msgs, refills 3h after usage hits 75% · Ultimate 100 msgs, refills 2h after usage hits 75%. On Pro/Ultimate `nextRefreshAt`/`refillInMs` are `null` until the countdown starts (at the 75th message); `showRefillTimer` is true while it runs.
+Plan limits (`src/constants.ts`): free 20 msgs / 5h (rolling window) · Pro 100 msgs, refills 3h after usage hits 75% · Ultimate 200 msgs, refills 2h after usage hits 75%. On Pro/Ultimate `nextRefreshAt`/`refillInMs` are `null` until the countdown starts (at the 75th message); `showRefillTimer` is true while it runs.
 
 Premium-redesign fields on `/api/user/plan` and `/api/user/usage`: `trialDaysRemaining`, `subscribedPersonas`, `accessiblePersonas`, `period`, `refillThresholdMessages`, `refillStartedAt`. `trialAvailable` is always `false` now (the trial is automatic).
 

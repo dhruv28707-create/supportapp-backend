@@ -59,7 +59,7 @@ describe('automatic 7-day trial', () => {
       isTrial: true,
       trialDaysRemaining: 7,
       trialAvailable: false,
-      messagesTotal: 100,
+      messagesTotal: 200,
     });
     expect(res.body.accessiblePersonas).toHaveLength(8);
     const sub = mockDb.get('subscriptions/u1')!;
@@ -270,10 +270,10 @@ describe('Pro / Ultimate allowance and renewal timer', () => {
     expect(renewed.refillStartedAt).toBeNull();
   });
 
-  it('Ultimate renews after 2 hours, and the 100-message cap is hard', async () => {
+  it('Ultimate renews after 2 hours, and the 200-message cap is hard', async () => {
     seedSub({ plan: 'ultimate', status: 'active', personas: ['Guide'], period: 'monthly',
-      expiresAt: Date.now() + 10 * DAY, messageCount: 99, lastResetAt: Date.now() });
-    await consumeMessage('u1');                    // 100
+      expiresAt: Date.now() + 10 * DAY, messageCount: 199, lastResetAt: Date.now() });
+    await consumeMessage('u1');                    // 200
     await expect(consumeMessage('u1')).rejects.toMatchObject({ name: 'LimitReachedError' });
     const started = Number(mockDb.get('subscriptions/u1')!.refillStartedAt);
     expect(started).toBeGreaterThan(0);

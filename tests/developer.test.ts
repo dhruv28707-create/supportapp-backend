@@ -91,7 +91,7 @@ describe('developer premium access', () => {
       isDeveloper: true,
       unlimited: true,
       messagesUsed: 0,
-      messagesRemaining: 100,
+      messagesRemaining: 200,
       isLimitReached: false,
       showRefillTimer: false,
     });

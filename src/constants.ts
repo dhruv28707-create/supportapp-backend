@@ -9,7 +9,7 @@
 export const PLAN_CONFIG = {
   free: { limit: 20, refreshMs: 5 * 60 * 60 * 1000, refillMode: 'rolling' },
   pro: { limit: 100, refreshMs: 3 * 60 * 60 * 1000, refillMode: 'threshold' },
-  ultimate: { limit: 100, refreshMs: 2 * 60 * 60 * 1000, refillMode: 'threshold' },
+  ultimate: { limit: 200, refreshMs: 2 * 60 * 60 * 1000, refillMode: 'threshold' },
 } as const;
 
 export type PlanType = keyof typeof PLAN_CONFIG;
