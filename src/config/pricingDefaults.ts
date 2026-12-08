@@ -19,11 +19,11 @@
  *   Stranger    69/81   823/971
  */
 export const DEFAULT_PRICING_PAISE = {
-  Father: { pro: { monthly: 4900, yearly: 1000 }, ultimate: { monthly: 5900, yearly: 59900 } },
+  Father: { pro: { monthly: 4900, yearly: 49900 }, ultimate: { monthly: 5900, yearly: 59900 } },
   Mother: { pro: { monthly: 3900, yearly: 39900 }, ultimate: { monthly: 4900, yearly: 49900 } },
   Brother: { pro: { monthly: 3900, yearly: 39900 }, ultimate: { monthly: 4900, yearly: 49900 } },
   Sister: { pro: { monthly: 3500, yearly: 41900 }, ultimate: { monthly: 4500, yearly: 52900 } },
-  Guide: { pro: { monthly: 5100, yearly: 61100 }, ultimate: { monthly: 6300, yearly: 74900 } },
+  Guide: { pro: { monthly: 5100, yearly: 1100 }, ultimate: { monthly: 6300, yearly: 74900 } },
   Mentor: { pro: { monthly: 1900, yearly: 22700 }, ultimate: { monthly: 3300, yearly: 39300 } },
   'Best Friend': { pro: { monthly: 2900, yearly: 34900 }, ultimate: { monthly: 3700, yearly: 44400 } },
   Stranger: { pro: { monthly: 6900, yearly: 82300 }, ultimate: { monthly: 8100, yearly: 97100 } },
