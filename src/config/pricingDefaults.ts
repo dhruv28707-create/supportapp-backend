@@ -19,7 +19,7 @@
  *   Stranger    69/81   823/971
  */
 export const DEFAULT_PRICING_PAISE = {
-  Father: { pro: { monthly: 4900, yearly: 49900 }, ultimate: { monthly: 5900, yearly: 59900 } },
+  Father: { pro: { monthly: 4900, yearly: 1000 }, ultimate: { monthly: 5900, yearly: 59900 } },
   Mother: { pro: { monthly: 3900, yearly: 39900 }, ultimate: { monthly: 4900, yearly: 49900 } },
   Brother: { pro: { monthly: 3900, yearly: 39900 }, ultimate: { monthly: 4900, yearly: 49900 } },
   Sister: { pro: { monthly: 3500, yearly: 41900 }, ultimate: { monthly: 4500, yearly: 52900 } },
