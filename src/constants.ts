@@ -35,14 +35,14 @@ const PLAN_RANK: Record<PlanType, number> = { free: 0, pro: 1, ultimate: 2 };
 /**
  * Plan-based persona gating, enforced server-side in the chat handler.
  * Each persona lists the LOWEST plan that unlocks it:
- *  - free:     Father, Mother, Sister, Brother
- *  - pro:      + Best Friend, Mentor
+ *  - free:     Sister, Brother (all that is left once the 7-day trial ends)
+ *  - pro:      + Father, Mother, Best Friend, Mentor
  *  - ultimate: + Guide, Stranger (all 8)
  * Keep this in sync with TIER_UNLOCKS in the frontend constants.
  */
 export const PERSONALITY_MIN_PLAN: Record<PersonalityType, PlanType> = {
-  Father: 'free',
-  Mother: 'free',
+  Father: 'pro',
+  Mother: 'pro',
   Sister: 'free',
   Brother: 'free',
   'Best Friend': 'pro',
@@ -269,7 +269,7 @@ export function getPlanOptions(): PlanOption[] {
       null,
       'Free',
       'Keep chatting on the house. No card, no commitment.',
-      [`${PLAN_CONFIG.free.limit} messages every ${PLAN_CONFIG.free.refreshMs / (60 * 60 * 1000)} hours`, 'Father, Mother, Sister & Brother'],
+      [`${PLAN_CONFIG.free.limit} messages every ${PLAN_CONFIG.free.refreshMs / (60 * 60 * 1000)} hours`, 'Sister & Brother'],
       false
     ),
     deal(
@@ -277,8 +277,8 @@ export function getPlanOptions(): PlanOption[] {
       'monthly',
       'pro_monthly',
       'Pro Monthly',
-      'More room to talk, with Best Friend and Mentor unlocked.',
-      [`${PLAN_CONFIG.pro.limit} messages every ${PLAN_CONFIG.pro.refreshMs / (60 * 60 * 1000)} hours`, 'Best Friend & Mentor personas'],
+      'More room to talk, with Father, Mother, Best Friend and Mentor unlocked.',
+      [`${PLAN_CONFIG.pro.limit} messages every ${PLAN_CONFIG.pro.refreshMs / (60 * 60 * 1000)} hours`, 'Father, Mother, Best Friend & Mentor personas'],
       false
     ),
     deal(
@@ -287,7 +287,7 @@ export function getPlanOptions(): PlanOption[] {
       'pro_yearly',
       'Pro Yearly',
       'Everything in Pro, billed yearly.',
-      [`${PLAN_CONFIG.pro.limit} messages every ${PLAN_CONFIG.pro.refreshMs / (60 * 60 * 1000)} hours`, 'Best Friend & Mentor personas', 'Best value'],
+      [`${PLAN_CONFIG.pro.limit} messages every ${PLAN_CONFIG.pro.refreshMs / (60 * 60 * 1000)} hours`, 'Father, Mother, Best Friend & Mentor personas', 'Best value'],
       false
     ),
     deal(

@@ -12,6 +12,7 @@ import { AuthenticatedRequest } from '../middleware/authMiddleware';
  */
 export async function getUsageHandler(req: AuthenticatedRequest, res: Response): Promise<void> {
   const uid = req.user!.uid;
+  const startedAt = Date.now();
 
   try {
     const developer = req.user!.developer === true;
@@ -22,6 +23,10 @@ export async function getUsageHandler(req: AuthenticatedRequest, res: Response):
         state = await checkAndResetOnly(uid, developer);
       }
     }
+
+    // Handler time only (auth check and cold start are outside it): compare
+    // with the total in Vercel's logs to see where a slow start-up goes.
+    console.log(`[usage] uid=${uid.slice(0, 8)} handler=${Date.now() - startedAt}ms`);
 
     res.json({
       ...buildQuotaView(state),

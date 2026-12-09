@@ -46,7 +46,7 @@ describe('Chat endpoints (the 404 regression)', () => {
     const res = await request(app)
       .post('/api/chat')
       .set(authHeader())
-      .send({ message: 'feeling low', personality: 'Father' });
+      .send({ message: 'feeling low', personality: 'Brother' });
 
     expect(res.status).toBe(200);
     expect(res.body.reply).toBe('hey');
@@ -69,7 +69,7 @@ describe('Chat endpoints (the 404 regression)', () => {
     const res = await request(app)
       .post('/api/chat')
       .set(authHeader())
-      .send({ message: 'Fir baki sab manage kese hoga', personality: 'Father' });
+      .send({ message: 'Fir baki sab manage kese hoga', personality: 'Brother' });
 
     expect(res.status).toBe(200);
     expect(res.body.reply).toBe('Baki sab kaam ho jayega.');
@@ -85,7 +85,7 @@ describe('Chat endpoints (the 404 regression)', () => {
       .set(authHeader())
       .send({
         message: 'What colour did I say?',
-        personality: 'Father',
+        personality: 'Brother',
         messages: [
           { role: 'user', content: 'My favourite colour is blue.' },
           { role: 'assistant', content: 'Blue suits you.' },
@@ -140,7 +140,7 @@ describe('Chat endpoints (the 404 regression)', () => {
     const res = await request(app)
       .post('/api/chat')
       .set(authHeader())
-      .send({ message: 'hello', personality: 'Father' });
+      .send({ message: 'hello', personality: 'Brother' });
 
     expect(res.status).toBe(429);
     expect(res.body.limitReached).toBe(true);
@@ -164,7 +164,7 @@ describe('Chat endpoints (the 404 regression)', () => {
     const res = await request(app)
       .post('/api/chat')
       .set(authHeader())
-      .send({ message: 'hi', personality: 'Father' });
+      .send({ message: 'hi', personality: 'Brother' });
 
     expect(res.status).toBe(200);
     expect(res.body.reply).toBe('from groq');
@@ -184,7 +184,7 @@ describe('Chat endpoints (the 404 regression)', () => {
     const res = await request(app)
       .post('/api/chat')
       .set(authHeader())
-      .send({ message: 'are you there', personality: 'Father' });
+      .send({ message: 'are you there', personality: 'Brother' });
     const elapsed = Date.now() - started;
 
     expect(res.status).toBe(200);
@@ -246,7 +246,7 @@ describe('Chat endpoints (the 404 regression)', () => {
     const muslim = await request(app)
       .post('/api/chat')
       .set(authHeader())
-      .send({ message: 'hi', personality: 'Father', religionSubType: 'muslim' });
+      .send({ message: 'hi', personality: 'Brother', religionSubType: 'muslim' });
     expect(muslim.status).toBe(200);
   });
 
@@ -255,7 +255,7 @@ describe('Chat endpoints (the 404 regression)', () => {
     mockFetch.mockResolvedValue(jsonResponse({ choices: [{ message: { content: 'hi' } }] }));
     const res = await request(app).post('/api/chat').set(authHeader()).send({ message: 'hello' });
     expect(res.status).toBe(200);
-    expect(res.body.personality).toBe('Father');
+    expect(res.body.personality).toBe('Brother');
   });
 
   it.each(['Friend', 'Husband', 'Wife', 'Boyfriend', 'Girlfriend', 'BF', 'GF'])(
@@ -283,7 +283,7 @@ describe('Chat endpoints (the 404 regression)', () => {
       (await request(app).post('/api/chat').set(authHeader()).send({ message: 'hi', personality })).status;
 
     const expected: Record<string, Record<string, number>> = {
-      free: { Father: 200, Mother: 200, Sister: 200, Brother: 200, 'Best Friend': 403, Mentor: 403, Guide: 403, Stranger: 403 },
+      free: { Father: 403, Mother: 403, Sister: 200, Brother: 200, 'Best Friend': 403, Mentor: 403, Guide: 403, Stranger: 403 },
       pro: { Father: 200, Mother: 200, Sister: 200, Brother: 200, 'Best Friend': 200, Mentor: 200, Guide: 403, Stranger: 403 },
       ultimate: { Father: 200, Mother: 200, Sister: 200, Brother: 200, 'Best Friend': 200, Mentor: 200, Guide: 200, Stranger: 200 },
     };
@@ -301,7 +301,7 @@ describe('Chat endpoints (the 404 regression)', () => {
     const res = await request(app)
       .post('/api/chat')
       .set(authHeader())
-      .send({ message: 'x'.repeat(2001), personality: 'Father' });
+      .send({ message: 'x'.repeat(2001), personality: 'Brother' });
     expect(res.status).toBe(400);
     expect(mockFetch).not.toHaveBeenCalled();
   });

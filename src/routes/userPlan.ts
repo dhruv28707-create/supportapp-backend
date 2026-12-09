@@ -8,6 +8,7 @@ import { AuthenticatedRequest } from '../middleware/authMiddleware';
 export async function getUserPlanHandler(req: AuthenticatedRequest, res: Response): Promise<void> {
   // uid is always taken from the verified Firebase token — never from the client.
   const uid = req.user!.uid;
+  const startedAt = Date.now();
 
   try {
     const developer = req.user!.developer === true;
@@ -20,6 +21,10 @@ export async function getUserPlanHandler(req: AuthenticatedRequest, res: Respons
         state = await checkAndResetOnly(uid, developer);
       }
     }
+
+    // Handler time only (auth check and cold start are outside it): compare
+    // with the total in Vercel's logs to see where a slow start-up goes.
+    console.log(`[plan] uid=${uid.slice(0, 8)} handler=${Date.now() - startedAt}ms`);
 
     res.json({
       ...buildQuotaView(state),

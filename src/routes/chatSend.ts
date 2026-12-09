@@ -629,11 +629,11 @@ async function handleChatSend(
     return;
   }
 
-  // Personality: omitted defaults to Father (a FREE persona, so a request
+  // Personality: omitted defaults to Brother (a FREE persona, so a request
   // without one never hits the plan gate); explicitly invalid is rejected.
   // Legacy shorthand BestFriend is coerced so old app versions and stored
   // values keep working. "Guide_<religion>" selects Guide with that overlay.
-  let personality: PersonalityType = 'Father';
+  let personality: PersonalityType = 'Brother';
   let religionSubType: string | undefined =
     typeof body.religionSubType === 'string' ? body.religionSubType : undefined;
 

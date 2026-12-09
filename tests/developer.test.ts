@@ -343,7 +343,7 @@ describe('developer logs API', () => {
     await request(app)
       .post('/api/chat')
       .set(authHeader())
-      .send({ message: 'one', personality: 'Father' });
+      .send({ message: 'one', personality: 'Brother' });
     await request(app)
       .post('/api/chat')
       .set(authHeader())
@@ -357,7 +357,7 @@ describe('developer logs API', () => {
     expect(replyEvents.length).toBe(2);
     // Newest first: the second chat must come before the first.
     expect(replyEvents[0].detail.personality).toBe('Guide');
-    expect(replyEvents[1].detail.personality).toBe('Father');
+    expect(replyEvents[1].detail.personality).toBe('Brother');
     // Never log the user's message content.
     expect(all.body.logs.some((log: { detail?: { replyLength?: number } }) =>
       log.detail && typeof log.detail.replyLength === 'number'
@@ -389,7 +389,7 @@ describe('developer logs API', () => {
       await request(app)
         .post('/api/chat')
         .set(authHeader())
-        .send({ message, personality: 'Father' });
+        .send({ message, personality: 'Brother' });
     }
 
     const page1 = await request(app)

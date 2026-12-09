@@ -9,6 +9,7 @@ import { razorpayWebhookHandler } from './routes/razorpayWebhook';
 import { paymentOrderHandler } from './routes/paymentOrder';
 import { paymentVerifyHandler } from './routes/paymentVerify';
 import { paymentCancelHandler } from './routes/paymentCancel';
+import { paymentRefundHandler, refundOptionsHandler } from './routes/paymentRefund';
 import { deleteAccountHandler } from './routes/accountDelete';
 import { diagnoseHandler } from './routes/diagnose';
 import { trialStartHandler } from './routes/trialStart';
@@ -139,6 +140,9 @@ export function createApp(): express.Express {
   app.post('/api/payment-order', authMiddleware, paymentOrderHandler);
   app.post('/api/payment-verify', authMiddleware, paymentVerifyHandler);
   app.post('/api/payment-cancel', authMiddleware, paymentCancelHandler);
+  // Refund button: what is refundable now (GET) and the refund itself (POST).
+  app.get('/api/payment-refund', authMiddleware, refundOptionsHandler);
+  app.post('/api/payment-refund', authMiddleware, paymentRefundHandler);
 
   app.delete('/api/account', authMiddleware, deleteAccountHandler);
 

@@ -4,6 +4,7 @@ import { db } from '../config/firebaseAdmin';
 import { razorpay } from '../services/razorpayClient';
 import { grantPlanAndMarkPaid, PAYMENTS_COLLECTION } from '../services/subscriptionService';
 import { timingSafeEqualHex } from '../utils/crypto';
+import { applyRazorpayRefundEvent } from '../services/refundService';
 
 interface RazorpayWebhookEvent {
   event?: string;
@@ -15,7 +16,58 @@ interface RazorpayWebhookEvent {
         amount?: number | string;
       };
     };
+    refund?: {
+      entity: {
+        id?: string;
+        payment_id?: string;
+        amount?: number | string;
+      };
+    };
   };
+}
+
+/** Refund events: any refund of a payment, whoever started it, ends access. */
+const REFUND_EVENTS = new Set(['refund.created', 'refund.processed']);
+
+async function handleRefundEvent(event: RazorpayWebhookEvent, res: Response): Promise<void> {
+  const refund = event.payload?.refund?.entity;
+  const paymentFromEvent = event.payload?.payment?.entity;
+  const paymentId = refund?.payment_id ?? paymentFromEvent?.id;
+  if (!paymentId) {
+    res.status(400).json({ error: 'Invalid refund event' });
+    return;
+  }
+
+  try {
+    // Refund events usually embed the payment; fetch it only when they do not.
+    let orderId = paymentFromEvent?.order_id;
+    if (!orderId) {
+      const fetched = (await razorpay.payments.fetch(paymentId)) as { order_id?: string } | undefined;
+      orderId = fetched?.order_id;
+    }
+    if (!orderId) {
+      res.status(400).json({ error: 'Invalid refund event' });
+      return;
+    }
+
+    const outcome = await applyRazorpayRefundEvent({
+      orderId,
+      refundId: refund?.id ?? null,
+      amountPaise: refund?.amount !== undefined ? Number(refund.amount) : undefined,
+    });
+    if (outcome === 'unknown_order') {
+      // Not one of our orders (or no record): nothing to revoke. 200 so
+      // Razorpay does not retry it for days.
+      console.warn('Refund webhook for unknown order:', orderId);
+    } else {
+      console.log('Refund webhook handled:', { orderId, outcome });
+    }
+    res.status(200).json({ received: true });
+  } catch (error) {
+    console.error('Refund webhook processing error:', error);
+    // 500 makes Razorpay retry, which is what we want: access must be revoked.
+    res.status(500).json({ error: 'Processing failed' });
+  }
 }
 
 /** The subset of a Razorpay payment entity that we validate against. */
@@ -106,7 +158,12 @@ export async function razorpayWebhookHandler(req: Request, res: Response): Promi
     return;
   }
 
-  // Acknowledge non-payment events.
+  if (event?.event && REFUND_EVENTS.has(event.event)) {
+    await handleRefundEvent(event, res);
+    return;
+  }
+
+  // Acknowledge other non-payment events.
   if (event?.event !== 'payment.captured') {
     res.status(200).json({ received: true });
     return;

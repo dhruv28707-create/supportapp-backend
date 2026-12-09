@@ -22,11 +22,13 @@ import {
 const razorpayMocks = vi.hoisted(() => ({
   ordersCreate: vi.fn(),
   paymentsFetch: vi.fn(),
+  paymentsRefund: vi.fn(),
   subscriptionsCancel: vi.fn(),
 }));
 
 export const mockRazorpayOrdersCreate = razorpayMocks.ordersCreate;
 export const mockRazorpayPaymentsFetch = razorpayMocks.paymentsFetch;
+export const mockRazorpayPaymentsRefund = razorpayMocks.paymentsRefund;
 export const mockRazorpaySubscriptionsCancel = razorpayMocks.subscriptionsCancel;
 
 export const mockDb = new MockFirestore();
@@ -74,7 +76,7 @@ vi.mock('razorpay', () => {
   return {
     default: class MockRazorpay {
       orders = { create: razorpayMocks.ordersCreate };
-      payments = { fetch: razorpayMocks.paymentsFetch };
+      payments = { fetch: razorpayMocks.paymentsFetch, refund: razorpayMocks.paymentsRefund };
       subscriptions = { cancel: razorpayMocks.subscriptionsCancel };
     },
   };
@@ -128,6 +130,7 @@ export function resetAll(): void {
   mockAppCheck.verifyToken.mockReset();
   mockRazorpayOrdersCreate.mockReset();
   mockRazorpayPaymentsFetch.mockReset();
+  mockRazorpayPaymentsRefund.mockReset();
   mockRazorpaySubscriptionsCancel.mockReset();
   vi.unstubAllEnvs();
   // Default env stubs so lazily-read keys (chat AI keys, Razorpay id) are

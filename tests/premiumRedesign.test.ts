@@ -194,7 +194,8 @@ describe('buying personas', () => {
     expect(mockDb.get('subscriptions/u1')).toMatchObject({ plan: 'pro', period: 'monthly', personas: ['Guide'] });
 
     expect((await chat('Guide')).status).toBe(200);        // bought
-    expect((await chat('Father')).status).toBe(200);       // free persona
+    expect((await chat('Brother')).status).toBe(200);      // free persona
+    expect((await chat('Father')).status).toBe(403);       // no longer free
     const locked = await chat('Stranger');                 // not bought
     expect(locked.status).toBe(403);
     expect(locked.body.code).toBe('persona_locked');

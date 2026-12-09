@@ -136,6 +136,13 @@ async function resolveSubscriptionState(
   uid: string,
   now: number
 ): Promise<SubscriptionState> {
+  // Both docs are needed on almost every path, so read them together: one
+  // network round trip instead of two sequential ones (the plan read sits on
+  // the app's start-up path, where each round trip to Firestore is felt).
+  const userRead = getDoc(db.collection('users').doc(uid));
+  // A rejected users read is handled where it is awaited below; this keeps an
+  // early rejection from being reported as unhandled while the sub doc loads.
+  userRead.catch(() => undefined);
   const subSnap = await getDoc(db.collection(SUBSCRIPTIONS_COLLECTION).doc(uid));
 
   if (subSnap.exists) {
@@ -145,7 +152,7 @@ async function resolveSubscriptionState(
     // set outside the script must still win over a stale free sub doc).
     if (!subState.isDeveloper && !subState.unlimited) {
       try {
-        const userSnap = await getDoc(db.collection('users').doc(uid));
+        const userSnap = await userRead;
         const userData = userSnap.data() || {};
         if (userData.isDeveloper === true || userData.developer === true) {
           return developerSubscriptionState();
@@ -157,7 +164,7 @@ async function resolveSubscriptionState(
     return subState;
   }
 
-  const userSnap = await getDoc(db.collection('users').doc(uid));
+  const userSnap = await userRead;
   if (userSnap.exists) {
     const userData = userSnap.data() || {};
     // Developer flag on the profile is server-only (rules protect it). This

@@ -36,7 +36,7 @@ describe('streaming smoke', () => {
       .post('/api/chat?stream=1')
       .set(authHeader())
       .set('Accept', 'text/event-stream')
-      .send({ message: 'hi', personality: 'Father' });
+      .send({ message: 'hi', personality: 'Brother' });
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toContain('text/event-stream');
     expect(res.text).toContain('"token":"hel"');
@@ -63,7 +63,7 @@ describe('streaming smoke', () => {
     const res = await request(app)
       .post('/api/chat?stream=1')
       .set(authHeader())
-      .send({ message: 'Fir baki sab manage kese hoga', personality: 'Father' });
+      .send({ message: 'Fir baki sab manage kese hoga', personality: 'Brother' });
 
     expect(res.status).toBe(200);
     expect(res.text).toContain('Baki sab kaam ho jayega.');
@@ -82,7 +82,7 @@ describe('streaming smoke', () => {
     const res = await request(app)
       .post('/api/chat?stream=1')
       .set(authHeader())
-      .send({ message: 'hi', personality: 'Father' });
+      .send({ message: 'hi', personality: 'Brother' });
     expect(res.status).toBe(200);
     expect(res.text).toContain('ai_upstream_error');
   });

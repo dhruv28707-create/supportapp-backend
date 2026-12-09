@@ -42,7 +42,7 @@ function makeReq() {
       'x-forwarded-for': '1.2.3.4',
       authorization: 'Bearer valid-id-token',
     },
-    body: { message: 'hi', personality: 'Father' },
+    body: { message: 'hi', personality: 'Brother' },
     socket,
     ip: '1.2.3.4',
     user: undefined,
