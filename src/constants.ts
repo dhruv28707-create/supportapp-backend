@@ -111,12 +111,21 @@ export function getRetiredPersonalityLabel(value: unknown): string | null {
 }
 
 /**
- * Religion subtype aliases, applied after lowercasing: 'muslim' is accepted
- * as 'islamic' (old clients stored Guide_Muslim). Truly unknown values are
- * still rejected with a 400.
+ * Guide path aliases, applied after lowercasing. The Guide has two paths now
+ * (spiritual, humanity); the removed faith overlays map onto them so old
+ * clients keep working. Truly unknown values are still rejected with a 400.
  */
 export const RELIGION_ALIASES: Record<string, string> = {
-  muslim: 'islamic',
+  // The Guide now has two paths: spiritual and humanity. Older app versions
+  // and stored chats may still send one of the removed faith overlays or
+  // "secular"; they are answered on the closest neutral path, never rejected.
+  islamic: 'spiritual',
+  muslim: 'spiritual',
+  hindu: 'spiritual',
+  christian: 'spiritual',
+  buddhist: 'spiritual',
+  jewish: 'spiritual',
+  secular: 'humanity',
 };
 
 export class LimitReachedError extends Error {

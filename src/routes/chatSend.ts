@@ -16,6 +16,7 @@ import {
   getQuotaUsageFraction,
 } from '../constants';
 import { buildSystemPrompt, RELIGION_KEYS } from '../services/promptService';
+import { SAFETY_LOOKBACK_MESSAGES, detectSafetyRisks } from '../services/safetyService';
 import {
   consumeMessage,
   getPlanState,
@@ -845,10 +846,32 @@ async function handleChatSend(
     console.error(`[chat uid=${uid}] Rate limit check failed (allowing request):`, abuseLimitResult);
   }
 
-  const systemPrompt = buildSystemPrompt(personality, religionSubType);
   const conversationHistory = isStranger
     ? [{ role: 'user' as const, content: trimmed }]
     : buildConversationHistory(body.messages, trimmed);
+
+  // Safety check on this message AND the person's recent earlier ones: a
+  // follow-up like "was it good?" carries no alarming word of its own, but it
+  // answers "I killed someone", so the risk stays active for several turns.
+  // The message text is never logged, only the category.
+  const safetyRisks = detectSafetyRisks(
+    trimmed,
+    conversationHistory
+      .filter((entry) => entry.role === 'user')
+      .slice(-SAFETY_LOOKBACK_MESSAGES)
+      .map((entry) => entry.content)
+  );
+  if (safetyRisks.length > 0) {
+    logAppEvent({
+      event: 'safety_flag',
+      level: 'warn',
+      route: '/api/chat',
+      uid,
+      detail: { risks: safetyRisks, personality },
+    });
+  }
+
+  const systemPrompt = buildSystemPrompt(personality, religionSubType, safetyRisks);
   const messages = [
     { role: 'system' as const, content: systemPrompt },
     ...conversationHistory,

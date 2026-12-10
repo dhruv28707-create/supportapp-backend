@@ -103,15 +103,24 @@ describe('Chat endpoints (the 404 regression)', () => {
     ]);
   });
 
-  it('gives each faith-specific Guide a cross-faith non-participation rule', async () => {
-    const { buildSystemPrompt } = await import('../src/services/promptService');
-    for (const religion of ['islamic', 'hindu', 'christian', 'buddhist', 'jewish']) {
-      expect(buildSystemPrompt('Guide', religion)).toContain(
-        'Do not repeat, endorse, praise, or participate in devotional greetings'
-      );
+  it('offers the Guide only two paths, spiritual and humanity, with no faith overlays', async () => {
+    const { buildSystemPrompt, RELIGION_KEYS } = await import('../src/services/promptService');
+    expect([...RELIGION_KEYS].sort()).toEqual(['humanity', 'spiritual']);
+
+    const spiritual = buildSystemPrompt('Guide', 'spiritual');
+    const humanity = buildSystemPrompt('Guide', 'humanity');
+    expect(spiritual).toContain('gently point them toward a spiritual path');
+    expect(humanity).toContain('gently point them toward the humanity path');
+    expect(spiritual).not.toBe(humanity);
+
+    // Removed faith overlays are gone for good: legacy values land on a neutral path.
+    for (const legacy of ['islamic', 'muslim', 'hindu', 'christian', 'buddhist', 'jewish']) {
+      const prompt = buildSystemPrompt('Guide', legacy);
+      expect(prompt).toContain('gently point them toward a spiritual path');
+      expect(prompt).not.toContain('Faith boundary');
+      expect(prompt).not.toMatch(/tawakkul|the Gita|Jesus|teshuvah|impermanence/);
     }
-    expect(buildSystemPrompt('Guide', 'spiritual')).not.toContain('Faith boundary:');
-    expect(buildSystemPrompt('Guide', 'secular')).not.toContain('Faith boundary:');
+    expect(buildSystemPrompt('Guide', 'secular')).toContain('gently point them toward the humanity path');
   });
 
   it('consumes NO quota when the AI upstream fails (503)', async () => {
@@ -242,7 +251,7 @@ describe('Chat endpoints (the 404 regression)', () => {
     expect(retired.body.code).toBe('persona_retired');
     expect(retired.body.error).toContain('update the app');
 
-    // 'muslim' is accepted as 'islamic'.
+    // Legacy faith values ('muslim') are still accepted and answered on a neutral path.
     const muslim = await request(app)
       .post('/api/chat')
       .set(authHeader())
