@@ -22,7 +22,7 @@ import {
  */
 
 /** Per-probe budget for chat-layout discovery (covers full paginated delete). */
-const PROBE_TIMEOUT_MS = 30000;
+const PROBE_TIMEOUT_MS = 15000;
 
 /** Docs fetched per query page during payment cleanup. */
 const PAYMENTS_PAGE_SIZE = 400;
@@ -104,15 +104,28 @@ export async function deleteAccountData(uid: string): Promise<DeletionSummary> {
     }
   })();
 
-  // 2) users/{uid} profile doc (client-visible profile; safe to remove).
-  const deleteUserDoc = (async () => {
+  // 2) users/{uid} profile doc AND everything nested under it. The app stores
+  // chats at users/{uid}/conversations/{id}/messages/{id}; Firestore never
+  // cascades deletes to subcollections, so deleting only the parent docs left
+  // every message orphaned. recursiveDelete walks the whole tree in parallel
+  // through a BulkWriter, so no layout guessing is needed for the current app.
+  const deleteUserTree = (async () => {
     try {
-      const snap = await db.collection('users').doc(uid).get();
-      if (!snap.exists) return;
-      await db.collection('users').doc(uid).delete();
-      summary.userDocDeleted = true;
+      const userRef = db.collection('users').doc(uid);
+      const snap = await userRef.get();
+      summary.userDocDeleted = snap.exists;
+      const writer = db.bulkWriter();
+      let deleted = 0;
+      writer.onWriteResult(() => {
+        deleted += 1;
+      });
+      await db.recursiveDelete(userRef, writer);
+      // Count only nested docs (chats/messages) — the profile doc itself is
+      // reported separately via userDocDeleted.
+      summary.chatsDeleted += Math.max(0, deleted - (summary.userDocDeleted ? 1 : 0));
     } catch (error) {
-      console.error(`[delete-account] Failed to delete user doc for uid=${uid.slice(0, 8)}:`, error);
+      summary.chatDocsFailed += 1;
+      console.error(`[delete-account] Failed to delete user tree for uid=${uid.slice(0, 8)}:`, error);
     }
   })();
 
@@ -157,10 +170,13 @@ export async function deleteAccountData(uid: string): Promise<DeletionSummary> {
 
   // 4) Chat history (server-side purge; clients can't do this themselves —
   // rules deny it). Layout auto-discovered; CHAT_COLLECTIONS overrides.
-  const cleanupChats = deleteChatHistory(uid)
+  // Legacy/top-level layouts (older builds). The current app layout
+  // (users/{uid}/conversations/.../messages) is handled by deleteUserTree above.
+  const legacyCleanup = deleteChatHistory(uid);
+  const cleanupChats = legacyCleanup
     .then(({ docsDeleted, docsFailed }) => {
-      summary.chatsDeleted = docsDeleted;
-      summary.chatDocsFailed = docsFailed;
+      summary.chatsDeleted += docsDeleted;
+      summary.chatDocsFailed += docsFailed;
     })
     .catch((error) => {
       console.error(`[delete-account] Chat history cleanup failed for uid=${uid.slice(0, 8)}:`, error);
@@ -173,15 +189,23 @@ export async function deleteAccountData(uid: string): Promise<DeletionSummary> {
 
   // Independent phases — run concurrently. Each already catches its own
   // errors (best-effort).
+  const phaseTimes: Record<string, number> = {};
+  const timed = <T>(name: string, p: Promise<T>): Promise<T> =>
+    p.finally(() => {
+      phaseTimes[name] = Date.now() - startedAt;
+    });
   await Promise.all([
-    deleteSubscription,
-    deleteUserDoc,
-    cleanupPayments,
-    cleanupChats,
-    cleanupRateLimits,
+    timed('subscription', deleteSubscription),
+    timed('userTree', deleteUserTree),
+    timed('payments', cleanupPayments),
+    timed('legacyChats', cleanupChats),
+    timed('rateLimits', cleanupRateLimits),
   ]);
 
   summary.durationMs = Date.now() - startedAt;
+  // Per-phase completion times (ms since wipe start) — shows which phase is
+  // the slow one in Vercel logs.
+  console.log(`[delete-account] phase timings for uid=${uid.slice(0, 8)}:`, phaseTimes);
   return summary;
 }
 
@@ -384,6 +408,10 @@ export async function revokeUserTokens(uid: string): Promise<boolean> {
     await auth.revokeRefreshTokens(uid);
     return true;
   } catch (error) {
+    // The Auth user is deleted concurrently with this call (see
+    // accountDelete.ts), so "no user record" just means deletion won the race:
+    // the user's tokens are already dead. Not an error.
+    if ((error as { code?: string }).code === 'auth/user-not-found') return true;
     console.error(`[delete-account] Token revocation failed for uid=${uid.slice(0, 8)}:`, error);
     return false;
   }

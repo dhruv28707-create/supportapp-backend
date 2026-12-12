@@ -228,6 +228,23 @@ describe('account deletion TOCTOU', () => {
   });
 });
 
+describe('account deletion wipes nested chat data', () => {
+  it('removes users/{uid}/conversations/{id}/messages along with the profile', async () => {
+    primeAuth('u2');
+    mockDb.collection('users').doc('u2').set({ tier: 'free' }, { merge: false });
+    mockDb.collection('users').doc('u2').collection('conversations').doc('c1').set({ title: 'hi' }, { merge: false });
+    mockDb
+      .collection('users').doc('u2').collection('conversations').doc('c1')
+      .collection('messages').doc('m1').set({ text: 'secret' }, { merge: false });
+
+    const res = await request(app).delete('/api/account').set(authHeader());
+    expect(res.status).toBe(200);
+    expect(mockDb.get('users/u2')).toBeUndefined();
+    expect(mockDb.get('users/u2/conversations/c1')).toBeUndefined();
+    expect(mockDb.get('users/u2/conversations/c1/messages/m1')).toBeUndefined();
+  });
+});
+
 describe('CORS preflight allows AppCheck header', () => {
   it('OPTIONS returns the AppCheck header in allow-list', async () => {
     const res = await request(app).options('/api/chat').set('Origin', 'http://localhost:3000').set('Access-Control-Request-Method', 'POST');

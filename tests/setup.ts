@@ -59,6 +59,25 @@ vi.mock('firebase-admin', () => {
     // Transactional grant path (subscriptionService) runs through here.
     runTransaction: (fn: (tx: unknown) => Promise<unknown>) => mockDb.runTransaction(fn as never),
     listCollections: async () => [],
+    bulkWriter: () => {
+      const writer = {
+        cb: undefined as undefined | (() => void),
+        onWriteResult(cb: () => void) {
+          writer.cb = cb;
+        },
+      };
+      return writer;
+    },
+    // Mirrors Firestore's recursiveDelete: removes the doc and every nested
+    // path, reporting each deleted doc to the BulkWriter's onWriteResult.
+    recursiveDelete: async (ref: { path: string }, writer?: { cb?: () => void }) => {
+      for (const path of mockDb.paths()) {
+        if (path === ref.path || path.startsWith(`${ref.path}/`)) {
+          mockDb.delete(path);
+          writer?.cb?.();
+        }
+      }
+    },
   };
   const admin = {
     apps: [fakeApp],
