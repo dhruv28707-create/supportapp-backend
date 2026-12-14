@@ -123,6 +123,15 @@ describe('Chat endpoints (the 404 regression)', () => {
     expect(buildSystemPrompt('Guide', 'secular')).toContain('gently point them toward the humanity path');
   });
 
+  it('keeps Hinglish and Gujlish replies in the user\'s Latin-letter mix', async () => {
+    const { buildSystemPrompt } = await import('../src/services/promptService');
+    const prompt = buildSystemPrompt('Father');
+
+    expect(prompt).toContain('Hinglish or Gujlish');
+    expect(prompt).toContain('same natural Latin-letter mix');
+    expect(prompt).toContain('never translate it into Devanagari, Gujarati script, or formal/pure Hindi or Gujarati');
+  });
+
   it('consumes NO quota when the AI upstream fails (503)', async () => {
     primeAuth('u1');
     mockFetch.mockResolvedValue(jsonResponse({ error: { message: 'overloaded' } }, 500));
