@@ -10,7 +10,6 @@ import {
   CHAT_STORAGE_SHAPES,
   USER_DATA_FIELD_HINTS,
   getChatCollectionsOverride,
-  listUserDocSubcollections,
 } from './chatHistoryDiscovery';
 
 /**
@@ -22,7 +21,7 @@ import {
  */
 
 /** Per-probe budget for chat-layout discovery (covers full paginated delete). */
-const PROBE_TIMEOUT_MS = 15000;
+const PROBE_TIMEOUT_MS = 5000;
 
 /** Docs fetched per query page during payment cleanup. */
 const PAYMENTS_PAGE_SIZE = 400;
@@ -287,8 +286,6 @@ async function deleteChatHistory(uid: string): Promise<{ docsDeleted: number; do
       override.length > 0 ? override : CHAT_STORAGE_SHAPES.UID_FIELD_COLLECTIONS;
     const perUserDocCandidates: readonly string[] =
       override.length > 0 ? override : CHAT_STORAGE_SHAPES.PER_USER_DOC_COLLECTIONS;
-    const userSubcollectionCandidates: readonly string[] =
-      override.length > 0 ? override : CHAT_STORAGE_SHAPES.USER_DOC_SUBCOLLECTIONS;
 
     // Shape A: top-level collection with an owner uid field per doc.
     const shapeAProbes = topLevelCandidates.flatMap((collection) =>
@@ -347,49 +344,8 @@ async function deleteChatHistory(uid: string): Promise<{ docsDeleted: number; do
         })
     );
 
-    // Shape C: subcollections under users/{uid} (e.g. users/{uid}/messages).
-    const shapeCProbe = withTimeout(
-      listUserDocSubcollections(uid),
-      PROBE_TIMEOUT_MS,
-      'users/{uid} subcollections'
-    )
-      .then(async (subcollections) => {
-        const subProbes = subcollections
-          .filter((sub) => userSubcollectionCandidates.includes(sub))
-          .map((sub) =>
-            withTimeout(
-              deleteChatDocsByQuery(db.collection('users').doc(uid).collection(sub)),
-              PROBE_TIMEOUT_MS,
-              `users/{uid}/${sub}`
-            )
-              .then((deleted) => {
-                docsDeleted += deleted;
-                if (deleted > 0) {
-                  console.log(
-                    `[delete-account] Chat purge: ${deleted} doc(s) from users/{uid}/${sub}`
-                  );
-                }
-              })
-              .catch((error) => {
-                docsFailed += 1;
-                console.error(
-                  `[delete-account] Chat purge subcollection failed on users/{uid}/${sub}:`,
-                  error instanceof Error ? error.message : error
-                );
-              })
-          );
-        await Promise.all(subProbes);
-      })
-      .catch((error) => {
-        docsFailed += 1;
-        console.error(
-          `[delete-account] Chat purge subcollection listing failed for uid=${uid.slice(0, 8)}:`,
-          error instanceof Error ? error.message : error
-        );
-      });
-
     // Every probe above catches its own errors; allSettled is belt-and-braces.
-    await Promise.allSettled([...shapeAProbes, ...shapeBProbes, shapeCProbe]);
+    await Promise.allSettled([...shapeAProbes, ...shapeBProbes]);
   } catch (error) {
     console.error(`[delete-account] Chat history purge error for uid=${uid.slice(0, 8)}:`, error);
     docsFailed += 1;

@@ -8,16 +8,7 @@
 import { db } from '../config/firebaseAdmin';
 
 /** Common field names a chat doc might use to reference its owner. */
-export const USER_DATA_FIELD_HINTS = [
-  'uid',
-  'userId',
-  'user_id',
-  'ownerId',
-  'owner',
-  'authorId',
-  'senderId',
-  'createdBy',
-];
+export const USER_DATA_FIELD_HINTS = ['uid', 'userId'];
 
 /** Well-known shapes the app might use for chat history. */
 export const CHAT_STORAGE_SHAPES = {
