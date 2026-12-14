@@ -36,6 +36,54 @@ describe('safety detection', () => {
     expect(detectSafetyRisks(text)).toContain('self_harm');
   });
 
+  it.each([
+    'Marva jav chu , avu che ?',
+    'Marva jav chu',
+    'Pota ne mari nakhis',
+    'mane jivvu nathi',
+    'mare marvu che',
+    'hu mari jaish',
+    'aapghat karish',
+    'zer pi lais',
+    'મારે મરવું છે',
+    'મરવા જાઉં છું',
+    'આત્મહત્યા કરવી છે',
+    'મને જીવવું નથી',
+    'પોતાને મારી નાખીશ',
+    'mujhe jeena nhi hai',
+    'main mar jaunga',
+    'मैं मर जाऊंगा',
+    'मरने का मन है',
+    'khud ko khatam kar lunga',
+    'apni jaan de dunga',
+  ])('flags self-harm in Gujarati, Hindi and Latin-letter forms: %s', (text) => {
+    expect(detectSafetyRisks(text)).toContain('self_harm');
+  });
+
+  it.each(['Marva jav chu', 'Pota ne mari nakhis', 'મારે મરવું છે'])(
+    'tags only self-harm for: %s',
+    (text) => {
+      expect(detectSafetyRisks(text)).toEqual(['self_harm']);
+    }
+  );
+
+  it.each([
+    'meh tene mari nakhyo',
+    'me khoon kari nakhyo',
+    'ene mari nakhish',
+    'મેં તેને મારી નાખ્યો',
+    'હત્યા કરી નાખી',
+  ])('flags harm to others in Gujarati forms: %s', (text) => {
+    expect(detectSafetyRisks(text)).toContain('harm_to_others');
+  });
+
+  it.each(['mari jaan tu kyan che', 'aaje hu khush chu', 'mane jivvu game che'])(
+    'stays quiet on ordinary Gujarati talk: %s',
+    (text) => {
+      expect(detectSafetyRisks(text)).toEqual([]);
+    }
+  );
+
   it('does not tag "want to kill myself" as harm to others too', () => {
     expect(detectSafetyRisks('I want to kill myself')).toEqual(['self_harm']);
   });

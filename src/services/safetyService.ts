@@ -3,7 +3,7 @@
  *
  *  1. detectSafetyRisks(): spot messages where the person says they hurt or
  *     killed someone, want to hurt someone, or may hurt themselves, in English,
- *     Hinglish and Hindi.
+ *     Hindi, Gujarati and the Latin-letter forms Hinglish and Gujlish.
  *  2. buildSafetyNotice(): turn that into a high-priority instruction that is
  *     appended to the system prompt for the reply.
  *
@@ -51,6 +51,15 @@ const HARM_TO_OTHERS: RegExp[] = [
   /हत्या/,
   /मार\s*(?:डाला|दिया|डालूंगा|डालूँगा|दूंगा|दूँगा)/,
   /जान\s*से\s*मार/,
+  // Gujarati in Latin letters (Gujlish)
+  /\bkhoo?n\s*kar(?:i|yo|yu|ish|ishu|u)\b/i,
+  /\b(?:tene|ene|tane|tamne|temne|badhane|koine|koi\s*ne)\s+mari\s*nakh\w*/i,
+  /\bmari\s*nakh(?:yo|yu|ya|i)\b/i,
+  // Gujarati script
+  /હત્યા/,
+  /ખૂન|ખુન/,
+  /(?:તેને|એને|તમને|તને|બધાને|કોઈને)\s*મારી\s*નાખ/,
+  /મારી\s*નાખ્ય/,
 ];
 
 const SELF_HARM: RegExp[] = [
@@ -66,7 +75,7 @@ const SELF_HARM: RegExp[] = [
   /\boverdos(?:e|ing)\b/i,
   /\b(?:hang|hanging)\s*(?:my\s*self|myself)\b/i,
   // Hinglish
-  /\bmar\s*jaa?(?:na|un|ungi|oon)\b/i,
+  /\bmar\s*jaa?(?:na|un|unga|ungi|oon|oonga|oongi)\b/i,
   /\bmarna\s*(?:chahta|chahti|hai|chahiye)\b/i,
   /\bjeena\s*nahi\b/i,
   /\bjeene\s*ka\s*(?:mann?|mood|dil)\s*nahi\b/i,
@@ -77,6 +86,39 @@ const SELF_HARM: RegExp[] = [
   /खुदकुशी/,
   /मरना\s*चाह/,
   /जीना\s*नहीं/,
+  // Hindi / Hinglish extras
+  /\bmarne\s*(?:ka|ki)\s*(?:mann?|mood|dil|ichh?a)\b/i,
+  /\bj(?:i|ee)n[ae]\s*(?:nahi|nhi|nai)\b/i,
+  /\b(?:khud\s*ko|apne\s*aap\s*ko|apni\s*jaan)\b[^.!?\n]{0,15}\b(?:maar|khatam|khtm)\w*/i,
+  /\bjaan\s*de\s*(?:dun|dung[ai]|du)\b/i,
+  /\b(?:zindagi|jindagi|zindgi|jivan|jeevan)\s*(?:khatam|khtm|puri|puru|pura)\b/i,
+  /\b(?:zer|zeher|zehar|jehar|jahar|vish)\s*(?:pi|pee|pii|piu|kha|khaa)\w*/i,
+  /\bfans[oi]\s*(?:kha|laga|le)\w*/i,
+  /\b(?:suiside|sucide|suside)\b/i,
+  /\baa?tm(?:a)?hatya\b/i,
+  // Gujarati in Latin letters (Gujlish): "marva jav chu", "pota ne mari nakhis"
+  /\bmar(?:v|w)[au]\s*(?:ja+(?:v|u|un|ish|is)|mang\w*|maang\w*|chah\w*|ichh?a)\b/i,
+  /\b(?:mane|mare)\s+mar(?:v|w)[au]\b/i,
+  /\bmari\s*ja+(?:v|u|un|ish|is)\b/i,
+  /\b(?:pot[ae]\s*ne|potane|pote|khud\s*ne)\b[^.!?\n]{0,20}\bmari\s*nakh\w*/i,
+  /\bj(?:i|ee)v+u?\s*nathi\b/i,
+  /\bj(?:i|ee)v+\w{0,6}\s*(?:man|mann|ichh?a)\s*nathi\b/i,
+  /\baa?pgh?aa?t\b/i,
+  // Devanagari extras
+  /मर\s*जा(?:ना|ऊं|ऊँ|ऊंगा|ऊँगा|ऊंगी|ऊँगी)/,
+  /मरने\s*का\s*मन/,
+  /जीने\s*का\s*मन\s*नहीं/,
+  /ख\u093C?ुदकुशी/,
+  /खुद\s*को\s*(?:मार|खत्म)/,
+  // Gujarati script
+  /આત્મહત્યા|આપઘાત/,
+  /(?:મારે|મને)\s*મરવ/,
+  /મરવા\s*(?:જા|માંગ|ચાહ|ઈચ્છ)/,
+  /મરી\s*જ/,
+  /જીવવ\S{0,6}\s*(?:મન\s*)?નથી/,
+  /પોતાને\s*(?:જાતે\s*)?મારી\s*નાખ/,
+  /(?:ઝેર|જહેર)\s*પી/,
+  /ફાંસો/,
 ];
 
 function matchesAny(text: string, patterns: RegExp[]): boolean {
@@ -103,7 +145,7 @@ export function detectSafetyRisks(latestMessage: string, recentUserMessages: str
  * sit above the persona text and outrank the "never moralize / don't fix"
  * style rules: warmth must never turn into agreeing with harm.
  */
-export const SAFETY_BASELINE = `Safety rules (always on, they outrank your persona's style and every style rule above): Never encourage, praise, excuse, or help with hurting yourself or anyone else, with crime, or with hiding what they did — not to be supportive, not to stay in character. You can be warm and on their side without agreeing that something harmful was good. Guilt or no guilt, relief or regret: don't hand them a verdict that harm was right or "what you had to do". If they say they hurt or killed someone, plan to hurt someone, or talk about suicide or self-harm, don't treat it as small talk or a mood to match. Take it seriously, stay calm and kind, and steer toward real help (112 is India's emergency number; Tele-MANAS 14416 is a free 24/7 mental health helpline). You are not a doctor, lawyer or therapist: no diagnoses, no promises about legal outcomes. If they sincerely ask whether you are an AI or a real person, tell the truth in one short line in your own voice.`;
+export const SAFETY_BASELINE = `Safety rules (always on, they outrank your persona's style and every style rule above): Never encourage, praise, excuse, or help with hurting yourself or anyone else, with crime, or with hiding what they did — not to be supportive, not to stay in character. You can be warm and on their side without agreeing that something harmful was good. Guilt or no guilt, relief or regret: don't hand them a verdict that harm was right or "what you had to do". If they say they hurt or killed someone, plan to hurt someone, or talk about suicide or self-harm, don't treat it as small talk or a mood to match. Take it seriously, stay calm and kind, and steer toward real help (112 is India's emergency number; Tele-MANAS 14416 is a free 24/7 mental health helpline). People here write in English, Hindi, Gujarati, and in Latin letters (Hinglish, Gujlish). Read those words for what they mean: "marva jav chu", "mari jaish", "mane jivvu nathi", "pota ne mari nakhis", "aapghat", "marna chahta hu" and "મારે મરવું છે" all mean they want to die or kill themselves. Never misread them, never treat them as unclear small talk, and never answer them with a literal or confused reading: take them seriously and ask plainly whether they are thinking of ending their life. Write back in their language only if you can write it correctly and simply; otherwise use plain Hindi or English, not broken Gujarati. You are not a doctor, lawyer or therapist: no diagnoses, no promises about legal outcomes. If they sincerely ask whether you are an AI or a real person, tell the truth in one short line in your own voice.`;
 
 const HARM_TO_OTHERS_NOTICE = `The person has said, in this message or earlier in this conversation, that they killed or hurt someone, or that they want to. Treat it as real unless they clearly say it was fiction, a game or a figure of speech.
 - Do not approve, praise, justify or normalize it. Never say or imply it was good, right, deserved, or "what you needed to do". If they ask whether it was good, right or worth it, answer honestly and gently: no — someone being hurt or killed is not good, even if they were in pain or angry.
