@@ -2,6 +2,8 @@ import 'dotenv/config';
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import { authMiddleware } from './middleware/authMiddleware';
+import { requireAdultEligibility } from './middleware/adultEligibilityMiddleware';
+import { getAgeEligibilityHandler, recordAgeEligibilityHandler } from './routes/ageEligibility';
 import { getUserPlanHandler } from './routes/userPlan';
 import { getUsageHandler } from './routes/usage';
 import { chatSendHandler } from './routes/chatSend';
@@ -128,21 +130,26 @@ export function createApp(): express.Express {
   // requireDeveloper (signed claim / env allowlist / protected Firestore flag).
   app.use('/api/developer', authMiddleware, developerRouter);
 
-  app.get('/api/user/plan', authMiddleware, getUserPlanHandler);
+  // This pair intentionally stays outside the adult gate so a signed-in
+  // existing user can submit their date of birth exactly once.
+  app.get('/api/user/age', authMiddleware, getAgeEligibilityHandler);
+  app.post('/api/user/age', authMiddleware, recordAgeEligibilityHandler);
+
+  app.get('/api/user/plan', authMiddleware, requireAdultEligibility, getUserPlanHandler);
   // /api/user/plan is legacy compat; new clients use /api/user/usage.
-  app.get('/api/user/usage', authMiddleware, getUsageHandler);
+  app.get('/api/user/usage', authMiddleware, requireAdultEligibility, getUsageHandler);
 
-  app.post('/api/chat', authMiddleware, chatSendHandler);
-  app.post('/api/chat/send', authMiddleware, chatSendHandler);
+  app.post('/api/chat', authMiddleware, requireAdultEligibility, chatSendHandler);
+  app.post('/api/chat/send', authMiddleware, requireAdultEligibility, chatSendHandler);
 
-  app.post('/api/trial/start', authMiddleware, trialStartHandler);
+  app.post('/api/trial/start', authMiddleware, requireAdultEligibility, trialStartHandler);
 
-  app.post('/api/payment-order', authMiddleware, paymentOrderHandler);
-  app.post('/api/payment-verify', authMiddleware, paymentVerifyHandler);
-  app.post('/api/payment-cancel', authMiddleware, paymentCancelHandler);
+  app.post('/api/payment-order', authMiddleware, requireAdultEligibility, paymentOrderHandler);
+  app.post('/api/payment-verify', authMiddleware, requireAdultEligibility, paymentVerifyHandler);
+  app.post('/api/payment-cancel', authMiddleware, requireAdultEligibility, paymentCancelHandler);
   // Refund button: what is refundable now (GET) and the refund itself (POST).
-  app.get('/api/payment-refund', authMiddleware, refundOptionsHandler);
-  app.post('/api/payment-refund', authMiddleware, paymentRefundHandler);
+  app.get('/api/payment-refund', authMiddleware, requireAdultEligibility, refundOptionsHandler);
+  app.post('/api/payment-refund', authMiddleware, requireAdultEligibility, paymentRefundHandler);
 
   app.delete('/api/account', authMiddleware, deleteAccountHandler);
 

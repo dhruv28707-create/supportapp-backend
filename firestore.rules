@@ -105,6 +105,12 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Age eligibility is sensitive personal data and is only written/read by
+    // the backend after an authenticated age check.
+    match /accountEligibility/{uid} {
+      allow read, write: if false;
+    }
+
     // ---------------------------------------------------------------
     // trialGuards/{key} — durable "trial already used" ledger (uid-keyed +
     // hashed-email-keyed docs). Deliberately NOT deleted by DELETE

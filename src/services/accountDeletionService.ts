@@ -6,6 +6,7 @@ import {
   normalizeStatus,
 } from './subscriptionService';
 import { RATE_LIMITS_COLLECTION } from './rateLimitService';
+import { AGE_ELIGIBILITY_COLLECTION } from './ageEligibilityService';
 import {
   CHAT_STORAGE_SHAPES,
   USER_DATA_FIELD_HINTS,
@@ -186,6 +187,16 @@ export async function deleteAccountData(uid: string): Promise<DeletionSummary> {
     console.error(`[delete-account] Rate limit cleanup failed for uid=${uid.slice(0, 8)}:`, error);
   });
 
+  // Date of birth is retained only while it is needed to enforce the adult
+  // access rule; erase it when the account is deleted.
+  const deleteAgeEligibility = db
+    .collection(AGE_ELIGIBILITY_COLLECTION)
+    .doc(uid)
+    .delete()
+    .catch((error) => {
+      console.error(`[delete-account] Failed to delete age eligibility for uid=${uid.slice(0, 8)}:`, error);
+    });
+
   // Independent phases — run concurrently. Each already catches its own
   // errors (best-effort).
   const phaseTimes: Record<string, number> = {};
@@ -199,6 +210,7 @@ export async function deleteAccountData(uid: string): Promise<DeletionSummary> {
     timed('payments', cleanupPayments),
     timed('legacyChats', cleanupChats),
     timed('rateLimits', cleanupRateLimits),
+    timed('ageEligibility', deleteAgeEligibility),
   ]);
 
   summary.durationMs = Date.now() - startedAt;

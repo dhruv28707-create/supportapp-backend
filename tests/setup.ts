@@ -124,6 +124,9 @@ export const VALID_TOKEN = 'valid-id-token';
 /** Default successful token verification for uid `u1`. */
 export function primeAuth(uid = 'u1', email = 'u1@test.dev'): void {
   mockAuth.verifyIdToken.mockResolvedValue({ uid, email });
+  // Most route tests represent an established adult account. Eligibility
+  // tests remove or replace this record when exercising the access gate.
+  void mockDb.collection('accountEligibility').doc(uid).set({ adult: true });
 }
 
 export function authHeader(): Record<string, string> {
