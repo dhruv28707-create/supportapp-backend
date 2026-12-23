@@ -16,6 +16,7 @@
     "format": "prettier --write \"src/**/*.ts\"",
     "typecheck": "tsc --noEmit -p tsconfig.check.json",
     "test": "vitest run",
+    "test:models": "vitest run tests/chatModels.test.ts",
     "test:watch": "vitest"
   },
   "keywords": [],
