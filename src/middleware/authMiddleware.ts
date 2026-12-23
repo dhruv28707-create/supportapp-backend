@@ -3,7 +3,7 @@ import { auth } from '../config/firebaseAdmin';
 import { isDeveloperAllowlisted } from '../services/developerService';
 
 export interface AuthenticatedRequest extends Request {
-  user?: { uid: string; email: string; developer: boolean };
+  user?: { uid: string; email: string; developer: boolean; isAdmin?: boolean };
 }
 
 /**
@@ -25,9 +25,11 @@ function firebaseErrorCode(error: unknown): string | null {
   return null;
 }
 
+const ADMIN_EMAIL = 'piyush28707@gmail.com';
+
 async function verifyIdTokenWithRetry(
   token: string
-): Promise<{ uid: string; email: string; developer: boolean }> {
+): Promise<{ uid: string; email: string; developer: boolean; isAdmin: boolean }> {
   let lastError: unknown;
   for (let attempt = 0; attempt <= USER_NOT_FOUND_RETRY_DELAYS_MS.length; attempt++) {
     if (attempt > 0) {
@@ -42,12 +44,20 @@ async function verifyIdTokenWithRetry(
       // deletion able to invalidate future API access for stolen/old tokens.
       const decodedToken = await auth.verifyIdToken(token, true);
       const email = decodedToken.email || '';
+      // Admin only through a verified Google sign-in, never a password account.
+      const isAdmin =
+        email.toLowerCase() === ADMIN_EMAIL &&
+        decodedToken.email_verified === true &&
+        decodedToken.firebase?.sign_in_provider === 'google.com';
       return {
         uid: decodedToken.uid,
         email,
         // Signed claim (set by scripts/grant-developer.ts) or the server-side
         // env allowlist. The Firestore flag is checked only on admin routes.
+        isAdmin,
+        // The admin reuses the developer unlock; requireDeveloper keeps them out of data and logs.
         developer:
+          isAdmin ||
           decodedToken.developer === true || isDeveloperAllowlisted(decodedToken.uid, email),
       };
     } catch (error) {

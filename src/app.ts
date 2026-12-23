@@ -23,6 +23,8 @@ import { vercelLogDrainHandler } from './routes/vercelLogDrain';
 import { MAX_RAW_BODY_BYTES as MAX_DRAIN_RAW_BODY_BYTES } from './routes/vercelLogDrain';
 import { isOriginAllowed } from './config/cors';
 import { db } from './config/firebaseAdmin';
+import { dailyCheckinHandler } from './routes/dailyCheckin';
+import { adminNotifyHandler } from './routes/adminNotify';
 
 /**
  * Express app factory (tests drive these same routes via supertest;
@@ -123,12 +125,17 @@ export function createApp(): express.Express {
   app.get('/api/pricing', pricingCatalogHandler);
   app.post('/api/pricing/quote', pricingQuoteHandler);
 
+  // 6 PM IST check-in, triggered by the cron in vercel.json.
+  app.get('/api/cron/daily-checkin', dailyCheckinHandler);
+
   // Public: min/latest app build numbers for the in-app update popup.
   app.get('/api/app-config', appConfigHandler);
 
   // Read-only developer/admin API. Every route inside is gated by
   // requireDeveloper (signed claim / env allowlist / protected Firestore flag).
   app.use('/api/developer', authMiddleware, developerRouter);
+
+  app.post('/api/admin/notify', authMiddleware, adminNotifyHandler);
 
   // This pair intentionally stays outside the adult gate so a signed-in
   // existing user can submit their date of birth exactly once.

@@ -18,6 +18,11 @@ export async function requireDeveloper(
     return;
   }
 
+  if (user.isAdmin) {
+    res.status(403).json({ error: 'Forbidden', code: 'developer_only' });
+    return;
+  }
+
   const allowed = await isDeveloperAccount(user.uid, user.email, user.developer);
   if (!allowed) {
     res.status(403).json({ error: 'Forbidden', code: 'developer_only' });

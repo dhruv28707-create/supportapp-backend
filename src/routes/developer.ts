@@ -3,6 +3,7 @@ import { auth, db } from '../config/firebaseAdmin';
 import { PLAN_CONFIG, getPlanOptions } from '../constants';
 import { AuthenticatedRequest } from '../middleware/authMiddleware';
 import { requireDeveloper } from '../middleware/developerMiddleware';
+import { developerBroadcastHandler } from './notifications';
 import { getPlanState } from '../services/messageService';
 import { listAppLogs } from '../services/logService';
 import {
@@ -30,6 +31,7 @@ developerRouter.get('/collections', getDeveloperCollectionsHandler);
 developerRouter.get('/collections/:name', getDeveloperCollectionHandler);
 developerRouter.get('/provider-usage', getDeveloperProviderUsageHandler);
 developerRouter.get('/logs', getDeveloperLogsHandler);
+developerRouter.post('/notifications', developerBroadcastHandler);
 
 interface DeveloperDoc {
   id: string;

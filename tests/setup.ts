@@ -47,6 +47,10 @@ export const mockAppCheck = {
   verifyToken: vi.fn(),
 };
 
+export const mockMessaging = {
+  sendEachForMulticast: vi.fn(),
+};
+
 vi.mock('firebase-admin/firestore', () => ({
   FieldValue,
 }));
@@ -87,6 +91,7 @@ vi.mock('firebase-admin', () => {
     firestore: vi.fn(() => firestoreFacade),
     auth: vi.fn(() => mockAuth),
     appCheck: vi.fn(() => mockAppCheck),
+    messaging: vi.fn(() => mockMessaging),
   };
   return { default: admin };
 });
@@ -150,6 +155,8 @@ export function resetAll(): void {
     metadata: { creationTime: new Date(Date.now() - 30 * 86400000).toISOString() },
   });
   mockAppCheck.verifyToken.mockReset();
+  mockMessaging.sendEachForMulticast.mockReset();
+  mockMessaging.sendEachForMulticast.mockResolvedValue({ successCount: 0, responses: [] });
   mockRazorpayOrdersCreate.mockReset();
   mockRazorpayPaymentsFetch.mockReset();
   mockRazorpayPaymentsRefund.mockReset();

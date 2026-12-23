@@ -27,6 +27,7 @@ const app = initializeFirebaseAdmin();
 export const db = admin.firestore(app);
 export const auth = admin.auth(app);
 export const appCheck = admin.appCheck(app);
+export const messaging = admin.messaging(app);
 
 // NOTE: `DEP0169: url.parse() is deprecated` in prod logs comes from inside
 // firebase-admin v12 itself, not our code. Silenced via
