@@ -109,6 +109,7 @@ export async function diagnoseHandler(req: Request, res: Response): Promise<void
       },
       body: JSON.stringify({
         model: CHAT_MODELS.primary,
+        reasoning_effort: 'none',
         messages: [{ role: 'user', content: 'Reply with the single word: OK' }],
         max_tokens: 128,
         temperature: 0,

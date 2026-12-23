@@ -15,7 +15,7 @@ import {
   PlanType,
   getQuotaUsageFraction,
 } from '../constants';
-import { buildSystemPrompt, RELIGION_KEYS } from '../services/promptService';
+import { buildSystemPrompt, chatLanguage, RELIGION_KEYS } from '../services/promptService';
 import { SAFETY_LOOKBACK_MESSAGES, detectSafetyRisks } from '../services/safetyService';
 import {
   consumeMessage,
@@ -65,22 +65,22 @@ function getModelTargets(): ModelTarget[] {
   const targets = [
     {
       ...groq,
-      name: 'groq',
+      name: 'groq-qwen',
       model: CHAT_MODELS.primary,
+      extraBody: { reasoning_effort: 'none', stop: MODEL_STOP_MARKERS },
+    },
+    {
+      ...groq,
+      name: 'groq',
+      model: CHAT_MODELS.fallback,
       extraBody: { reasoning_effort: 'low', service_tier: 'on_demand', stop: MODEL_STOP_MARKERS },
     },
     {
       name: 'openrouter-nemotron',
       baseUrl: process.env.PRIMARY_BASE_URL || 'https://openrouter.ai/api/v1/chat/completions',
       apiKey: process.env.PRIMARY_API_KEY || process.env.OPENROUTER_API_KEY || '',
-      model: CHAT_MODELS.fallback,
-      extraBody: { reasoning: { enabled: false } },
-    },
-    {
-      ...groq,
-      name: 'groq-qwen',
       model: CHAT_MODELS.final,
-      extraBody: { reasoning_effort: 'none', stop: MODEL_STOP_MARKERS },
+      extraBody: { reasoning: { enabled: false } },
     },
   ].filter(target => target.apiKey);
   const available = targets.filter(target => !isModelSkipped(target.name));
@@ -852,7 +852,12 @@ async function handleChatSend(
     });
   }
 
-  const systemPrompt = buildSystemPrompt(personality, religionSubType, safetyRisks);
+  const language = chatLanguage(trimmed);
+  const systemPrompt = buildSystemPrompt(personality, religionSubType, safetyRisks, trimmed, language);
+  // Keep the mixed-language phrasing consistent across all three models.
+  if (language && !safetyRisks.length) {
+    for (const target of targets) target.extraBody = { ...target.extraBody, temperature: 0.35 };
+  }
   const messages = [
     { role: 'system' as const, content: systemPrompt },
     ...conversationHistory,

@@ -141,9 +141,9 @@ export class LimitReachedError extends Error {
 // Three sequential attempts fit inside the mobile client's 45-second idle limit.
 export const AI_TIMEOUT_MS = 9000;
 export const CHAT_MODELS = {
-  primary: 'openai/gpt-oss-20b',
-  fallback: 'nvidia/nemotron-3.5-lightning:free',
-  final: 'qwen/qwen3.8-27b',
+  primary: 'qwen/qwen3.8-27b',
+  fallback: 'openai/gpt-oss-20b',
+  final: 'nvidia/nemotron-3.5-lightning:free',
 } as const;
 
 // Prices in paise (₹1 = 100 paise). Single source of truth for order amounts.

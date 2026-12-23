@@ -4,7 +4,7 @@ import { authHeader, jsonResponse, mockDb, mockFetch, primeAuth, resetAll } from
 
 const { createApp } = await import('../src/app');
 const app = createApp();
-const order = ['openai/gpt-oss-20b', 'nvidia/nemotron-3.5-lightning:free', 'qwen/qwen3.8-27b'];
+const order = ['qwen/qwen3.8-27b', 'openai/gpt-oss-20b', 'nvidia/nemotron-3.5-lightning:free'];
 const chat = (stream = false) => request(app)
   .post(stream ? '/api/chat?stream=1' : '/api/chat')
   .set(authHeader())
@@ -24,7 +24,7 @@ it('does not start backup requests on primary success', async () => {
   expect(models()).toEqual(order.slice(0, 1));
 });
 
-it('stops at Nemotron on the first successful fallback', async () => {
+it('stops at GPT-OSS on the first successful fallback', async () => {
   mockFetch.mockRejectedValueOnce(new Error('network')).mockResolvedValueOnce(answer());
   expect((await chat()).body.reply).toBe('Batao, kya hua?');
   expect(models()).toEqual(order.slice(0, 2));
@@ -39,11 +39,15 @@ it('retries rate limits and empty answers with the same conversation, charging o
   const requests = mockFetch.mock.calls.map(([, init]) => JSON.parse(init.body));
   expect(requests[1].messages).toEqual(requests[0].messages);
   expect(requests[2].messages).toEqual(requests[0].messages);
-  expect(requests[2].reasoning_effort).toBe('none');
+  expect(requests[0].reasoning_effort).toBe('none');
+  expect(requests[1].reasoning_effort).toBe('low');
+  expect(requests[2].reasoning).toEqual({ enabled: false });
+  expect(mockFetch.mock.calls.map(([url]) => new URL(url).hostname))
+    .toEqual(['api.groq.com', 'api.groq.com', 'openrouter.ai']);
   await vi.waitFor(() => expect(mockDb.get('subscriptions/u1')?.messageCount).toBe(1));
 });
 
-it('streams Qwen after two failures and charges once', async () => {
+it('streams Nemotron after two failures and charges once', async () => {
   mockFetch.mockResolvedValueOnce(jsonResponse({}, 503))
     .mockResolvedValueOnce(new Response('data: {"error":{"code":429}}\n\n'))
     .mockResolvedValueOnce(new Response(token + 'data: [DONE]\n\n'));
@@ -65,5 +69,5 @@ it('skips both Groq models when their key is missing', async () => {
   vi.stubEnv('GROQ_API_KEY', '');
   mockFetch.mockResolvedValueOnce(answer());
   expect((await chat()).status).toBe(200);
-  expect(models()).toEqual([order[1]]);
+  expect(models()).toEqual([order[2]]);
 });

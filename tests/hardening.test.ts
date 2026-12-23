@@ -180,9 +180,9 @@ describe('diagnose gate', () => {
     expect(enabled.status).toBe(200);
     // Legacy model overrides must not silently select a paid fallback.
     expect(enabled.body.primaryProvider).toBe('groq');
-    expect(enabled.body.fallbackModel).toBe('nvidia/nemotron-3.5-lightning:free');
-    expect(enabled.body.secondFallbackModel).toBe('qwen/qwen3.8-27b');
-    expect(enabled.body.primaryModel).toBe('openai/gpt-oss-20b');
+    expect(enabled.body.primaryModel).toBe('qwen/qwen3.8-27b');
+    expect(enabled.body.fallbackModel).toBe('openai/gpt-oss-20b');
+    expect(enabled.body.secondFallbackModel).toBe('nvidia/nemotron-3.5-lightning:free');
   });
 
   it('requires the admin token for live probes', async () => {

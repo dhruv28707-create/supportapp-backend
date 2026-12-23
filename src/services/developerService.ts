@@ -154,7 +154,7 @@ export async function getProviderUsage(): Promise<ProviderUsageReport> {
 
   const openrouter: ProviderKeyUsage = {
     configured: Boolean(openRouterKey),
-    model: CHAT_MODELS.fallback,
+    model: CHAT_MODELS.final,
     ok: false,
     usage: null,
     limit: null,
@@ -201,7 +201,7 @@ export async function getProviderUsage(): Promise<ProviderUsageReport> {
     groq: {
       configured: Boolean(groqKey),
       model: CHAT_MODELS.primary,
-      fallbackModel: CHAT_MODELS.final,
+      fallbackModel: CHAT_MODELS.fallback,
       ok: Boolean(groqKey),
       usage: null,
       limit: null,

@@ -81,11 +81,11 @@ export async function getDeveloperOverviewHandler(
         groq: {
           configured: Boolean(process.env.GROQ_API_KEY),
           model: CHAT_MODELS.primary,
-          fallbackModel: CHAT_MODELS.final,
+          fallbackModel: CHAT_MODELS.fallback,
         },
         openrouter: {
           configured: Boolean(process.env.OPENROUTER_API_KEY || process.env.PRIMARY_API_KEY),
-          model: CHAT_MODELS.fallback,
+          model: CHAT_MODELS.final,
         },
       },
       razorpay: {

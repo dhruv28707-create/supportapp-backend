@@ -4,7 +4,7 @@ Backend for **SAFESPACE** — an emotional support chat app with 8 AI personalit
 
 - **Runtime:** Node.js >= 18 (uses native `fetch`), TypeScript (strict)
 - **Hosting:** Vercel serverless functions (`api/`) — the same handlers also run as an Express app (`src/index.ts`) for local/self-hosted use
-- **AI** uses GPT-OSS-20B (Groq), then Nemotron 3.5 Lightning (OpenRouter free endpoint), then Qwen 3.8 27B (Groq). Set `GROQ_API_KEY` and `OPENROUTER_API_KEY` on the backend. Groq billing depends on your account plan. Both providers enforce usage limits.
+- **AI** uses Qwen 3.8 27B (Groq), then GPT-OSS-20B (Groq), then Nemotron 3.5 Lightning (OpenRouter free endpoint). Set `GROQ_API_KEY` and `OPENROUTER_API_KEY` on the backend. Groq billing depends on your account plan. Both providers enforce usage limits.
   The order is fixed in `src/constants.ts`. Legacy model and provider-order overrides no longer apply. A missing key skips that provider. Once visible text starts, a failed stream ends with an error rather than mixing replies.
 - **Auth:** Firebase ID tokens (`Authorization: Bearer <idToken>`)
 - **Data:** Firestore (quotas, subscriptions, payments)
