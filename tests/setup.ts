@@ -48,6 +48,7 @@ export const mockAppCheck = {
 };
 
 export const mockMessaging = {
+  send: vi.fn().mockResolvedValue('mock-message-id'),
   sendEachForMulticast: vi.fn(),
 };
 
@@ -156,6 +157,7 @@ export function resetAll(): void {
   });
   mockAppCheck.verifyToken.mockReset();
   mockMessaging.sendEachForMulticast.mockReset();
+  mockMessaging.send.mockReset().mockResolvedValue('mock-message-id');
   mockMessaging.sendEachForMulticast.mockResolvedValue({ successCount: 0, responses: [] });
   mockRazorpayOrdersCreate.mockReset();
   mockRazorpayPaymentsFetch.mockReset();

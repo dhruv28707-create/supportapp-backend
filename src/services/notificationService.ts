@@ -1,17 +1,15 @@
 import { createHash } from 'crypto';
 import { db, messaging } from '../config/firebaseAdmin';
-import admin from 'firebase-admin';
-import '../config/firebaseAdmin';
 
 const DEVICE_TOKENS = 'deviceTokens';
 const MAX_TITLE = 80;
 const MAX_BODY = 500;
 
 /** Every app install subscribes to this topic, so no device tokens are stored. */
-export const ALL_USERS_TOPIC = 'allUsers';
+export const ALL_USERS_TOPIC = 'all_users';
 
 export function sendToAllUsers(title: string, body: string): Promise<string> {
-  return admin.messaging().send({
+  return messaging.send({
     topic: ALL_USERS_TOPIC,
     notification: { title, body },
     android: { priority: 'high' },

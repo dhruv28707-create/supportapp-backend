@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-const send = vi.hoisted(() => vi.fn().mockResolvedValue('id'));
-vi.mock('../src/services/notificationService', () => ({ sendToAllUsers: send }));
+import { mockMessaging } from './setup';
 
 import { adminNotifyHandler } from '../src/routes/adminNotify';
 import { requireDeveloper } from '../src/middleware/developerMiddleware';
@@ -14,9 +13,11 @@ describe('admin account', () => {
     const denied = reply();
     await adminNotifyHandler({ user: { isAdmin: false }, body } as any, denied);
     expect(denied.status).toHaveBeenCalledWith(403);
-    expect(send).not.toHaveBeenCalled();
+    expect(mockMessaging.send).not.toHaveBeenCalled();
     await adminNotifyHandler({ user: { isAdmin: true }, body } as any, reply());
-    expect(send).toHaveBeenCalledWith('Hi', 'There');
+    expect(mockMessaging.send).toHaveBeenCalledWith(
+      expect.objectContaining({ topic: 'all_users', notification: body })
+    );
   });
 
   it('is kept out of the developer data and log routes', async () => {

@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-const send = vi.hoisted(() => vi.fn().mockResolvedValue('id'));
-vi.mock('../src/services/notificationService', () => ({ sendToAllUsers: send }));
+import { mockMessaging } from './setup';
 
 import { dailyCheckinHandler } from '../src/routes/dailyCheckin';
 
@@ -15,8 +14,9 @@ describe('daily check-in cron', () => {
   it('sends only with the cron secret', async () => {
     process.env.CRON_SECRET = 's';
     expect((await run('Bearer wrong')).status).toHaveBeenCalledWith(401);
-    expect(send).not.toHaveBeenCalled();
+    expect(mockMessaging.send).not.toHaveBeenCalled();
     await run('Bearer s');
-    expect(send).toHaveBeenCalledTimes(1);
+    expect(mockMessaging.send).toHaveBeenCalledTimes(1);
+    expect(mockMessaging.send).toHaveBeenCalledWith(expect.objectContaining({ topic: 'all_users' }));
   });
 });
