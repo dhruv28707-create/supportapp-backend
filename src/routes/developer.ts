@@ -1,6 +1,6 @@
 import { Router, Response } from 'express';
 import { auth, db } from '../config/firebaseAdmin';
-import { PLAN_CONFIG, getPlanOptions } from '../constants';
+import { CHAT_MODELS, PLAN_CONFIG, getPlanOptions } from '../constants';
 import { AuthenticatedRequest } from '../middleware/authMiddleware';
 import { requireDeveloper } from '../middleware/developerMiddleware';
 import { developerBroadcastHandler } from './notifications';
@@ -80,12 +80,12 @@ export async function getDeveloperOverviewHandler(
       providers: {
         groq: {
           configured: Boolean(process.env.GROQ_API_KEY),
-          model: process.env.GROQ_MODEL || process.env.FALLBACK_MODEL || 'openai/gpt-oss-20b',
+          model: CHAT_MODELS.primary,
+          fallbackModel: CHAT_MODELS.final,
         },
         openrouter: {
           configured: Boolean(process.env.OPENROUTER_API_KEY || process.env.PRIMARY_API_KEY),
-          model:
-            process.env.OPENROUTER_MODEL || process.env.PRIMARY_MODEL || 'qwen/qwen3-14b',
+          model: CHAT_MODELS.fallback,
         },
       },
       razorpay: {

@@ -1,4 +1,4 @@
-import { Response, Request } from 'express';
+import { NextFunction, Response, Request } from 'express';
 import {
   PersonalityType,
   PERSONALITIES,
@@ -6,7 +6,7 @@ import {
   RELIGION_ALIASES,
   LimitReachedError,
   AI_TIMEOUT_MS,
-  CHAT_FALLBACK_STAGGER_MS,
+  CHAT_MODELS,
   PLAN_CONFIG,
   DEFAULT_PLAN,
   getRequiredPlan,
@@ -56,46 +56,37 @@ interface ModelTarget {
   extraBody?: Record<string, unknown>;
 }
 
-/** Groq (gpt-oss-20b) — default primary, fastest to first token. */
-function groqTarget(): ModelTarget {
-  return {
-    name: 'groq',
+// Keep credentials provider-specific. Each model has an independent cooldown.
+function getModelTargets(): ModelTarget[] {
+  const groq = {
     baseUrl: 'https://api.groq.com/openai/v1/chat/completions',
     apiKey: process.env.GROQ_API_KEY || '',
-    model: process.env.GROQ_MODEL || process.env.FALLBACK_MODEL || 'openai/gpt-oss-20b',
-    extraBody: { reasoning_effort: 'low', service_tier: 'on_demand' },
   };
+  const targets = [
+    {
+      ...groq,
+      name: 'groq',
+      model: CHAT_MODELS.primary,
+      extraBody: { reasoning_effort: 'low', service_tier: 'on_demand', stop: MODEL_STOP_MARKERS },
+    },
+    {
+      name: 'openrouter-nemotron',
+      baseUrl: process.env.PRIMARY_BASE_URL || 'https://openrouter.ai/api/v1/chat/completions',
+      apiKey: process.env.PRIMARY_API_KEY || process.env.OPENROUTER_API_KEY || '',
+      model: CHAT_MODELS.fallback,
+      extraBody: { reasoning: { enabled: false } },
+    },
+    {
+      ...groq,
+      name: 'groq-qwen',
+      model: CHAT_MODELS.final,
+      extraBody: { reasoning_effort: 'none', stop: MODEL_STOP_MARKERS },
+    },
+  ].filter(target => target.apiKey);
+  const available = targets.filter(target => !isModelSkipped(target.name));
+  return available.length ? available : targets;
 }
 
-/** OpenRouter (Qwen3-14B) — slower, stronger; the fallback. */
-function openRouterTarget(): ModelTarget {
-  return {
-    name: 'openrouter',
-    baseUrl: process.env.PRIMARY_BASE_URL || 'https://openrouter.ai/api/v1/chat/completions',
-    apiKey: process.env.PRIMARY_API_KEY || process.env.OPENROUTER_API_KEY || '',
-    model: process.env.OPENROUTER_MODEL || process.env.PRIMARY_MODEL || 'qwen/qwen3-14b',
-    extraBody: { reasoning: { enabled: false } },
-  };
-}
-
-/** Which provider answers first. Set CHAT_PRIMARY_PROVIDER=openrouter to flip. */
-function primaryProvider(): 'groq' | 'openrouter' {
-  return (process.env.CHAT_PRIMARY_PROVIDER || '').toLowerCase() === 'openrouter'
-    ? 'openrouter'
-    : 'groq';
-}
-
-/**
- * Provider targets, read per request so env stubs and rotation apply
- * without a restart.
- */
-function getModelTargets(): { PRIMARY: ModelTarget; FALLBACK: ModelTarget } {
-  const groq = groqTarget();
-  const openRouter = openRouterTarget();
-  return primaryProvider() === 'openrouter'
-    ? { PRIMARY: openRouter, FALLBACK: groq }
-    : { PRIMARY: groq, FALLBACK: openRouter };
-}
 // Replies are short (1-3 sentences), so 300 tokens caps runaways without
 // mid-sentence cuts. Generation time scales with tokens emitted, so this
 // stays tight for latency.
@@ -306,7 +297,7 @@ function recordModelResult(name: string, ok: boolean): void {
   }
 }
 
-interface GroqAttempt {
+interface ModelAttempt {
   ok: boolean;
   status?: number;
   errorData?: unknown;
@@ -318,7 +309,7 @@ async function callModel(
   target: ModelTarget,
   messages: { role: string; content: string }[],
   clientGoneSignal?: AbortSignal
-): Promise<GroqAttempt> {
+): Promise<ModelAttempt> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), AI_TIMEOUT_MS);
   // Abort the fetch when the client hangs up — no paid tokens for an unread reply.
@@ -342,7 +333,6 @@ async function callModel(
         messages,
         max_tokens: MAX_TOKENS,
         temperature: 0.8,
-        stop: MODEL_STOP_MARKERS,
         ...(target.extraBody || {}),
       }),
       signal: controller.signal,
@@ -368,47 +358,34 @@ async function callModel(
   }
 }
 
-function delay(ms: number): Promise<void> {
-  return new Promise<void>((resolve) => setTimeout(resolve, ms));
-}
-
-/**
- * Queued model attempt. Never rejects. `releaseEarly` lets a queued attempt
- * skip its delay once an earlier attempt has definitively failed, so a dead
- * primary fails over without the full stagger of dead air.
- */
-function startAttempt(
-  target: ModelTarget,
+// A new model may take over only before any visible output. Never splice
+// two answers together or send a healthy request to multiple providers.
+async function tryModels(
+  targets: ModelTarget[],
   messages: { role: string; content: string }[],
-  delayMs: number,
-  clientGoneSignal?: AbortSignal,
-  releaseEarly?: Promise<void>
-): Promise<{ attempt: GroqAttempt; target: ModelTarget } | null> {
-  const run = async (): Promise<{ attempt: GroqAttempt; target: ModelTarget } | null> => {
-    const attempt = await callModel(target, messages, clientGoneSignal);
-    recordModelResult(target.name, attempt.ok && !!attempt.reply);
-    return { attempt, target };
-  };
-  let wait: Promise<void>;
-  if (delayMs <= 0) {
-    wait = Promise.resolve();
-  } else if (releaseEarly) {
-    wait = Promise.race([delay(delayMs), releaseEarly]);
-  } else {
-    wait = delay(delayMs);
+  signal: AbortSignal,
+  onToken?: (token: string) => void
+): Promise<{ target: ModelTarget; reply: string } | null> {
+  for (const target of targets) {
+    if (signal.aborted) break;
+    let started = false;
+    const result = onToken
+      ? await streamAttempt(target, messages, {
+          signal,
+          onToken: text => {
+            started = true;
+            onToken(text);
+          },
+        })
+      : await callModel(target, messages, signal);
+    if (signal.aborted) break;
+    const reply = result.ok && result.reply?.trim() ? result.reply : '';
+    recordModelResult(target.name, Boolean(reply));
+    if (reply) return { target, reply };
+    console.warn('[chat] Model failed', target.model, result.status ?? 'network/timeout');
+    if (started) break;
   }
-  const wrapped: Promise<{ attempt: GroqAttempt; target: ModelTarget } | null> = wait.then(() =>
-    run()
-  );
-  return wrapped.catch((error: unknown) => {
-    console.error(`[chat] Attempt machinery error (${target.name}):`, error);
-    return null;
-  });
-}
-
-/** True when an attempt produced no usable reply (error, timeout, empty body). */
-function attemptFailed(result: { attempt: GroqAttempt } | null): boolean {
-  return !result || !result.attempt.ok || !result.attempt.reply;
+  return null;
 }
 
 /** True when the client asked for token streaming (progressive render). */
@@ -419,20 +396,15 @@ function wantsStream(req: Request): boolean {
   return accept.includes('text/event-stream');
 }
 
-/**
- * Streams one completion attempt, forwarding tokens as they arrive.
- * First token wins the race; the loser is aborted and never counts as a
- * breaker failure. Never throws.
- */
+/** Streams only visible text, filtering split model control markers. */
 async function streamAttempt(
   target: ModelTarget,
   messages: { role: string; content: string }[],
   opts: {
     signal?: AbortSignal;
     onToken: (token: string) => void;
-    onFirstToken: () => void;
   }
-): Promise<GroqAttempt> {
+): Promise<ModelAttempt> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), AI_TIMEOUT_MS);
   const onExternalAbort = () => controller.abort();
@@ -458,7 +430,6 @@ async function streamAttempt(
           max_tokens: MAX_TOKENS,
           temperature: 0.8,
           stream: true,
-          stop: MODEL_STOP_MARKERS,
           ...(target.extraBody || {}),
         }),
         signal: controller.signal,
@@ -477,17 +448,12 @@ async function streamAttempt(
     }
 
     let full = '';
-    let gotFirst = false;
     let buffer = '';
     let pendingControlToken = '';
     const decoder = new TextDecoder();
     const stream = body as unknown as AsyncIterable<Uint8Array>;
     const forwardSafeText = (text: string): void => {
-      if (!text) return;
-      if (!gotFirst) {
-        gotFirst = true;
-        opts.onFirstToken();
-      }
+      if (!text || (!full && !text.trim())) return;
       full += text;
       opts.onToken(text);
     };
@@ -505,12 +471,18 @@ async function streamAttempt(
         const trimmed = line.trim();
         if (!trimmed.startsWith('data:')) continue;
         const payload = trimmed.slice('data:'.length).trim();
-        if (payload === '[DONE]') break;
+        if (payload === '[DONE]') {
+          // Some providers leave the HTTP connection open after the final event.
+          forwardSafeText(pendingControlToken);
+          return { ok: full.length > 0, reply: full };
+        }
         let delta = '';
         try {
           const parsed = JSON.parse(payload) as {
-            choices?: Array<{ delta?: { content?: string } }>;
+            error?: unknown;
+            choices?: Array<{ delta?: { content?: string }; finish_reason?: string }>;
           };
+          if (parsed.error || parsed.choices?.[0]?.finish_reason === 'error') return { ok: false };
           delta = parsed.choices?.[0]?.delta?.content ?? '';
         } catch {
           continue;
@@ -540,8 +512,6 @@ async function streamAttempt(
     }
     // A harmless partial marker at the end is ordinary text, so release it.
     forwardSafeText(pendingControlToken);
-    // NOTE: no recordModelResult here — the streaming race aborts the loser
-    // mid-flight, and an aborted-healthy provider must not count as failure.
     return { ok: full.length > 0, reply: full };
   } catch (error) {
     return { ok: false, status: undefined, errorData: error };
@@ -555,6 +525,17 @@ async function streamAttempt(
 function sendJson(res: Response, status: number, payload: unknown): void {
   if (res.writableEnded || res.destroyed) return;
   res.status(status).json(payload);
+}
+
+// Overlap the read-only plan lookup with the age check. Never share a plan
+// between requests or start trials, charge quota, or call AI before eligibility.
+export function prefetchChatPlan(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+  const user = req.user!;
+  const plan = getPlanState(user.uid, user.developer === true);
+  // The age or input gate may end this request without awaiting the lookup.
+  void plan.catch(() => undefined);
+  res.locals.chatPlan = plan;
+  next();
 }
 
 export async function chatSendHandler(req: Request, res: Response): Promise<void> {
@@ -703,7 +684,7 @@ async function handleChatSend(
   const t0 = Date.now();
   let planState: UserMessageState;
   try {
-    planState = await getPlanState(uid, isDeveloper);
+    planState = await (res.locals?.chatPlan ?? getPlanState(uid, isDeveloper));
     // A brand-new account may chat before the app ever fetched its plan:
     // start its automatic 7-day trial now (only never-trialed free accounts
     // reach this, so established users pay nothing extra).
@@ -735,8 +716,8 @@ async function handleChatSend(
   }
 
   // --- Env guard ---
-  const { PRIMARY, FALLBACK } = getModelTargets();
-  if (!PRIMARY.apiKey && !FALLBACK.apiKey) {
+  const targets = getModelTargets();
+  if (!targets.length) {
     console.error(`[chat uid=${uid}] Missing OPENROUTER_API_KEY and GROQ_API_KEY env vars`);
     sendJson(res, 503, { error: 'AI service unavailable', code: 'ai_key_missing' });
     return;
@@ -885,8 +866,7 @@ async function handleChatSend(
       religionSubType,
       isStranger,
       messages,
-      primary: PRIMARY,
-      fallback: FALLBACK,
+      targets,
       clientGoneSignal,
       t0,
       tPlan,
@@ -896,82 +876,9 @@ async function handleChatSend(
     return;
   }
 
-  // --- Race primary and fallback, staggered ---
-  // First success wins. The fallback starts CHAT_FALLBACK_STAGGER_MS after
-  // the primary (or immediately on a definitive primary failure), so a hung
-  // primary never blocks a fast fallback.
-  const targetsToTry = PRIMARY.model === FALLBACK.model ? [PRIMARY] : [PRIMARY, FALLBACK];
-
-  const candidates = targetsToTry.filter((t) => t.apiKey && !isModelSkipped(t.name));
-  // Every candidate breaker-open: still try rather than 503 without an attempt.
-  const queued = candidates.length > 0 ? candidates : targetsToTry.filter((t) => t.apiKey);
-
-  // Resolves when the leading attempt has definitively failed, so the
-  // fallback skips the rest of its stagger on a fast primary failure.
-  let releaseFallback: (() => void) | null = null;
-  const fallbackReleased = new Promise<void>((resolve) => {
-    releaseFallback = resolve;
-  });
-
-  const attempts = queued.map((target, index) => {
-    const attemptPromise = startAttempt(
-      target,
-      messages,
-      index * CHAT_FALLBACK_STAGGER_MS,
-      clientGoneSignal,
-      index === 0 ? undefined : fallbackReleased
-    );
-    // Release the fallback only on real failure, never on success.
-    if (index === 0) {
-      void attemptPromise.then((result) => {
-        if (attemptFailed(result)) releaseFallback?.();
-      });
-    }
-    return attemptPromise;
-  });
-
-  let reply = '';
-  let usedTarget: ModelTarget | null = null;
-  if (attempts.length > 0 && !clientGoneSignal.aborted) {
-    type AttemptResult = { attempt: GroqAttempt; target: ModelTarget } | null;
-    const deadlineMs = AI_TIMEOUT_MS + CHAT_FALLBACK_STAGGER_MS * (attempts.length - 1) + 500;
-    const firstSuccess = new Promise<AttemptResult>((resolve) => {
-      let settledFailures = 0;
-      attempts.forEach((p) => {
-        void p.then((result) => {
-          if (result?.attempt.ok && result.attempt.reply) {
-            resolve(result);
-          } else {
-            settledFailures += 1;
-            if (settledFailures === attempts.length) resolve(null);
-          }
-        });
-      });
-    });
-    const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), deadlineMs));
-    const winner = await Promise.race([firstSuccess, timeout]);
-    if (winner?.attempt.reply) {
-      reply = winner.attempt.reply;
-      usedTarget = winner.target;
-    }
-    // Observability: log every non-winning failure without blocking the reply.
-    void Promise.all(attempts).then((results) => {
-      for (const result of results) {
-        if (!result || result === winner) continue;
-        const { attempt, target } = result;
-        if (attempt.ok && !attempt.reply) {
-          console.error(
-            `[chat uid=${uid}] Upstream returned HTTP 200 with empty content (${target.name} model=${target.model})`
-          );
-        } else if (!attempt.ok) {
-          console.error(
-            `[chat uid=${uid}] Upstream call failed (${target.name} model=${target.model} status=${attempt.status ?? 'network/timeout'})`,
-            attempt.errorData
-          );
-        }
-      }
-    });
-  }
+  const result = await tryModels(targets, messages, clientGoneSignal);
+  const usedTarget = result?.target;
+  const reply = result?.reply;
 
   // Client gave up — no quota consumed, nothing to deliver.
   if (clientGoneSignal.aborted) {
@@ -988,7 +895,7 @@ async function handleChatSend(
 
   if (!reply) {
     console.error(
-      `[chat uid=${uid}] No reply from any provider (attempts=${attempts.length}) — returning 503 ai_upstream_error`
+      `[chat uid=${uid}] No reply from any provider (attempts=${targets.length}) — returning 503 ai_upstream_error`
     );
     await writeAppLog({
       event: 'chat_upstream_error',
@@ -997,7 +904,7 @@ async function handleChatSend(
       uid,
       status: 503,
       durationMs: Date.now() - t0,
-      detail: { attempts: attempts.length, personality, streamed: false },
+      detail: { attempts: targets.length, personality, streamed: false },
     });
     sendJson(res, 503, { error: 'AI service unavailable', code: 'ai_upstream_error' });
     return;
@@ -1058,8 +965,7 @@ interface StreamContext {
   religionSubType: string | undefined;
   isStranger: boolean;
   messages: { role: string; content: string }[];
-  primary: ModelTarget;
-  fallback: ModelTarget;
+  targets: ModelTarget[];
   clientGoneSignal: AbortSignal;
   t0: number;
   tPlan: number;
@@ -1070,37 +976,16 @@ interface StreamContext {
 /**
  * Token-streaming variant. Events: { token } per chunk, then
  * { done, reply, personality, choices }, then [DONE]. Failures arrive as an
- * { error, code } event (headers already sent as 200). Race rules mirror the
- * buffered path: first token wins, the loser is aborted and not recorded as
- * a breaker failure.
+ * { error, code } event (headers already sent as 200).
  */
 async function handleStreamedChat(res: Response, ctx: StreamContext): Promise<void> {
   const { uid, personality, religionSubType, isStranger, messages, isDeveloper } = ctx;
-  const { primary, fallback, clientGoneSignal } = ctx;
-
-  const targetsToTry = primary.model === fallback.model ? [primary] : [primary, fallback];
-  const candidates = targetsToTry.filter((t) => t.apiKey && !isModelSkipped(t.name));
-  const queued =
-    candidates.length > 0 ? candidates : targetsToTry.filter((t) => t.apiKey);
-  if (queued.length === 0 || clientGoneSignal.aborted) {
-    if (!clientGoneSignal.aborted) {
-      console.error(`[chat uid=${uid}] No stream reply (no providers) — 503 ai_upstream_error`);
-      await writeAppLog({
-        event: 'chat_upstream_error',
-        level: 'error',
-        route: '/api/chat',
-        uid,
-        status: 503,
-        detail: { personality, streamed: true, attempts: 0 },
-      });
-      sendJson(res, 503, { error: 'AI service unavailable', code: 'ai_upstream_error' });
-    }
-    return;
-  }
+  const { targets, clientGoneSignal } = ctx;
+  if (clientGoneSignal.aborted) return;
 
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
-    'Cache-Control': 'no-cache',
+    'Cache-Control': 'no-store, no-transform',
     Connection: 'keep-alive',
     'X-Accel-Buffering': 'no',
   });
@@ -1117,121 +1002,33 @@ async function handleStreamedChat(res: Response, ctx: StreamContext): Promise<vo
     }
   };
 
-  interface Slot {
-    target: ModelTarget;
-    controller: AbortController;
-    started: boolean;
-    raceAborted: boolean;
-    tokens: number;
-  }
-  const slots: Slot[] = queued.map((target) => ({
-    target,
-    controller: new AbortController(),
-    started: false,
-    raceAborted: false,
-    tokens: 0,
-  }));
-  const onClientGone = () => {
-    for (const slot of slots) slot.controller.abort();
-  };
-  if (clientGoneSignal.aborted) {
-    console.warn(`[chat uid=${uid}] Client disconnected before stream — not consuming quota`);
-    return;
-  }
-  clientGoneSignal.addEventListener('abort', onClientGone, { once: true });
-
-  let winner: ModelTarget | null = null;
   let fullReply = '';
-  let firstTokenAt = 0;
-  let resolveFirstToken: () => void = () => undefined;
-  const firstTokenPromise = new Promise<void>((resolve) => {
-    resolveFirstToken = resolve;
-  });
-
-  const runSlot = async (slot: Slot): Promise<GroqAttempt & { target: ModelTarget }> => {
-    slot.started = true;
-    const attempt = await streamAttempt(slot.target, messages, {
-      signal: slot.controller.signal,
-      onFirstToken: () => {
-        if (firstTokenAt === 0) firstTokenAt = Date.now();
-        if (winner === null) {
-          winner = slot.target;
-          resolveFirstToken();
-          // Abort the loser before it emits anything meaningful.
-          for (const other of slots) {
-            if (other !== slot && other.started && !other.controller.signal.aborted) {
-              other.raceAborted = true;
-              other.controller.abort();
-            }
-          }
-        }
-      },
-      onToken: (token: string) => {
-        if (winner === null) winner = slot.target;
-        if (winner === slot.target) {
-          slot.tokens += 1;
-          fullReply += token;
-          sendEvent({ token });
-        }
-      },
-    });
-    return { ...attempt, target: slot.target };
-  };
-
-  try {
-    const primarySlot = slots[0];
-    const primaryPromise = runSlot(primarySlot);
-    void primaryPromise.then((result) => {
-      if ((!result.ok || !result.reply) && winner === null) resolveFirstToken();
-    });
-
-    let fallbackPromise: Promise<GroqAttempt & { target: ModelTarget }> | null = null;
-    if (slots[1]) {
-      const fallbackSlot = slots[1];
-      // Start the fallback on stagger expiry or definitive primary failure —
-      // never once the primary is already streaming.
-      const gate = await Promise.race([
-        delay(CHAT_FALLBACK_STAGGER_MS).then(() => 'stagger' as const),
-        firstTokenPromise.then(() => 'settled' as const),
-        primaryPromise.then(() => 'settled' as const),
-      ]);
-      if (gate === 'stagger' && winner === null && !clientGoneSignal.aborted) {
-        fallbackPromise = runSlot(fallbackSlot);
-      } else if (gate === 'settled' && winner === null && !clientGoneSignal.aborted) {
-        // Primary failed without a first token: record it and start the
-        // fallback now instead of waiting out the stagger.
-        const primaryResult = await primaryPromise;
-        recordModelResult(primarySlot.target.name, false);
-        if (!primaryResult.ok) {
-          console.error(
-            `[chat uid=${uid}] Stream primary failed (${primarySlot.target.name} status=${primaryResult.status ?? 'network/timeout'}) — failing over`
-          );
-        }
-        fallbackPromise = runSlot(fallbackSlot);
-      }
-      // else: primary already streaming — fallback never starts.
-      }
-
-    const deadlineMs =
-      AI_TIMEOUT_MS + CHAT_FALLBACK_STAGGER_MS * (slots.length - 1) + 500;
-    const allDone = (async () => {
-      const primaryResult = await primaryPromise;
-      if (fallbackPromise) {
-        const fallbackResult = await fallbackPromise;
-        return { primaryResult, fallbackResult };
-      }
-      return { primaryResult, fallbackResult: null };
-    })();
-    const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), deadlineMs));
-    const settled = await Promise.race([allDone, timeout]);
-    if (settled === null) {
-      for (const slot of slots) {
-        if (slot.started && !slot.controller.signal.aborted) {
-          slot.raceAborted = true;
-          slot.controller.abort();
-        }
-      }
+  // Send the first text immediately. Combine small bursts into one SSE frame
+  // so slow links carry fewer JSON wrappers and the phone renders less often.
+  let pendingText = '';
+  let lastFlushAt = 0;
+  let flushTimer: ReturnType<typeof setTimeout> | undefined;
+  const flushText = (): void => {
+    clearTimeout(flushTimer);
+    flushTimer = undefined;
+    if (pendingText && !clientGoneSignal.aborted) {
+      sendEvent({ token: pendingText });
+      lastFlushAt = Date.now();
     }
+    pendingText = '';
+  };
+  let firstTokenAt = 0;
+  try {
+    const result = await tryModels(targets, messages, clientGoneSignal, token => {
+      const first = !fullReply;
+      if (first) firstTokenAt = Date.now();
+      fullReply += token;
+      pendingText += token;
+      const remaining = 40 - (Date.now() - lastFlushAt);
+      if (first || remaining <= 0) flushText();
+      else if (!flushTimer) flushTimer = setTimeout(flushText, remaining);
+    });
+    flushText();
 
     if (clientGoneSignal.aborted) {
       // Tokens were already streamed (provider billed, user saw value), so
@@ -1251,10 +1048,7 @@ async function handleStreamedChat(res: Response, ctx: StreamContext): Promise<vo
       return;
     }
 
-    // Breaker bookkeeping with race context: winner counts as success; a
-    // loser aborted by the race is not a failure.
-    const won = winner as ModelTarget | null;
-    if (!fullReply || won === null) {
+    if (!result) {
       console.error(
         `[chat uid=${uid}] No stream reply from any provider — sending error event`
       );
@@ -1264,18 +1058,13 @@ async function handleStreamedChat(res: Response, ctx: StreamContext): Promise<vo
         route: '/api/chat',
         uid,
         status: 200,
-        detail: { personality, streamed: true, attempts: slots.length },
+        detail: { personality, streamed: true, attempts: targets.length },
       });
       sendEvent({ error: 'AI service unavailable', code: 'ai_upstream_error' });
       endStream();
       return;
     }
-    recordModelResult(won.name, true);
-    for (const slot of slots) {
-      if (slot.target === won || !slot.started || slot.tokens > 0) continue;
-      if (!slot.raceAborted) recordModelResult(slot.target.name, false);
-    }
-
+    const won = result.target;
     const tAi = Date.now();
     const ttft = firstTokenAt > 0 ? firstTokenAt - ctx.tChecks : tAi - ctx.tChecks;
     console.log(
@@ -1327,6 +1116,6 @@ async function handleStreamedChat(res: Response, ctx: StreamContext): Promise<vo
     });
     endStream();
   } finally {
-    clientGoneSignal.removeEventListener('abort', onClientGone);
+    clearTimeout(flushTimer);
   }
 }

@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import request from 'supertest';
 import { primeAuth, authHeader, resetAll, mockFetch, mockDb } from './setup';
+import * as eligibility from '../src/services/ageEligibilityService';
+import * as plans from '../src/services/messageService';
 
 const { createApp } = await import('../src/app');
 const app = createApp();
@@ -23,6 +25,51 @@ function sseResponse(chunks: string[]): Response {
 }
 
 describe('streaming smoke', () => {
+  it('starts the plan read during eligibility but never starts AI or a trial on denial', async () => {
+    primeAuth('u1');
+    const lookup = vi.spyOn(plans, 'getPlanState');
+    let lookupStarted = false;
+    const gate = vi.spyOn(eligibility, 'hasAdultEligibility').mockImplementationOnce(async () => {
+      lookupStarted = lookup.mock.calls.length === 1;
+      return false;
+    });
+    try {
+      const res = await request(app)
+        .post('/api/chat?stream=1')
+        .set(authHeader())
+        .send({ message: 'hi', personality: 'Brother' });
+      expect(lookupStarted).toBe(true);
+      expect(res.status).toBe(403);
+      expect(mockFetch).not.toHaveBeenCalled();
+      expect(mockDb.get('subscriptions/u1')).toBeUndefined();
+    } finally {
+      gate.mockRestore();
+      lookup.mockRestore();
+    }
+  });
+
+  it('keeps the first token separate, batches bursts losslessly and stops at DONE', async () => {
+    primeAuth('u1');
+    const parts = ['Hey', ' 👋', ' kya', ' haal', ' hai', '?', '\n', 'હું', ' અહીં', ' છું.'];
+    const delta = (content: string) =>
+      'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\n\n';
+    mockFetch.mockResolvedValue(
+      sseResponse([parts.map(delta).join(''), 'data: [DONE]\n\n', delta('unexpected')])
+    );
+    const res = await request(app)
+      .post('/api/chat/send')
+      .set(authHeader())
+      .set('Accept', 'text/event-stream')
+      .send({ message: 'hi', personality: 'Brother' });
+    const frames = res.text.split('\n\n').filter(line => line.startsWith('data: {'));
+    const events = frames.map(line => JSON.parse(line.slice(6)));
+    expect(events[0]).toEqual({ token: parts[0] });
+    expect(events[1]).toEqual({ token: parts.slice(1).join('') });
+    expect(events[2]).toMatchObject({ done: true, reply: parts.join('') });
+    expect(res.text).not.toContain('unexpected');
+    expect(res.text.endsWith('data: [DONE]\n\n')).toBe(true);
+  });
+
   it('streams tokens then done event with quota consumed', async () => {
     primeAuth('u1');
     mockFetch.mockResolvedValue(

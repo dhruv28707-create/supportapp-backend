@@ -1,3 +1,4 @@
+import { CHAT_MODELS } from '../constants';
 import { auth, db } from '../config/firebaseAdmin';
 
 /** Read-only Firestore collections exposed to developer tooling. */
@@ -122,6 +123,7 @@ export async function countCollection(name: string): Promise<number | null> {
 export interface ProviderKeyUsage {
   configured: boolean;
   model: string;
+  fallbackModel?: string;
   ok: boolean;
   usage: number | null;
   limit: number | null;
@@ -141,14 +143,6 @@ export interface ProviderUsageReport {
 const OPENROUTER_KEY_URL = 'https://openrouter.ai/api/v1/key';
 const PROVIDER_USAGE_TIMEOUT_MS = 5000;
 
-function groqModel(): string {
-  return process.env.GROQ_MODEL || process.env.FALLBACK_MODEL || 'openai/gpt-oss-20b';
-}
-
-function openRouterModel(): string {
-  return process.env.OPENROUTER_MODEL || process.env.PRIMARY_MODEL || 'qwen/qwen3-14b';
-}
-
 /**
  * Reports provider-key health/usage without ever returning the key itself.
  * OpenRouter exposes a key-usage endpoint; Groq has no public usage API, so
@@ -160,7 +154,7 @@ export async function getProviderUsage(): Promise<ProviderUsageReport> {
 
   const openrouter: ProviderKeyUsage = {
     configured: Boolean(openRouterKey),
-    model: openRouterModel(),
+    model: CHAT_MODELS.fallback,
     ok: false,
     usage: null,
     limit: null,
@@ -206,7 +200,8 @@ export async function getProviderUsage(): Promise<ProviderUsageReport> {
     openrouter,
     groq: {
       configured: Boolean(groqKey),
-      model: groqModel(),
+      model: CHAT_MODELS.primary,
+      fallbackModel: CHAT_MODELS.final,
       ok: Boolean(groqKey),
       usage: null,
       limit: null,

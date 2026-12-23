@@ -138,15 +138,13 @@ export class LimitReachedError extends Error {
   }
 }
 
-// Per-attempt timeout for upstream AI calls. Past ~10s users read the chat
-// as stuck and mobile clients abort anyway, so slow attempts are abandoned
-// while the staggered fallback still has room to answer.
+// Three sequential attempts fit inside the mobile client's 45-second idle limit.
 export const AI_TIMEOUT_MS = 9000;
-
-// Delay before the fallback attempt starts. Short enough to still answer in
-// time when the primary hangs; long enough that a merely slow primary still
-// wins and we don't double-bill tokens on every request.
-export const CHAT_FALLBACK_STAGGER_MS = 500;
+export const CHAT_MODELS = {
+  primary: 'openai/gpt-oss-20b',
+  fallback: 'nvidia/nemotron-3.5-lightning:free',
+  final: 'qwen/qwen3.8-27b',
+} as const;
 
 // Prices in paise (₹1 = 100 paise). Single source of truth for order amounts.
 export const TIER_PRICES = {

@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { AI_TIMEOUT_MS } from '../constants';
+import { AI_TIMEOUT_MS, CHAT_MODELS } from '../constants';
 import { razorpay } from '../services/razorpayClient';
 
 /**
@@ -13,25 +13,9 @@ export async function diagnoseHandler(req: Request, res: Response): Promise<void
     return;
   }
 
-  // Read lazily per request so model overrides take effect without restart.
-  const primaryProvider =
-    (process.env.CHAT_PRIMARY_PROVIDER || '').toLowerCase() === 'openrouter'
-      ? 'openrouter'
-      : 'groq';
-  const groqModel =
-    process.env.GROQ_MODEL || process.env.FALLBACK_MODEL || 'openai/gpt-oss-20b';
-  const openRouterModel =
-    process.env.OPENROUTER_MODEL || process.env.PRIMARY_MODEL || 'qwen/qwen3-14b';
-  const primaryModel = primaryProvider === 'groq' ? groqModel : openRouterModel;
-  const fallbackModel = primaryProvider === 'groq' ? openRouterModel : groqModel;
-
   const env = {
     OPENROUTER_API_KEY: Boolean(process.env.OPENROUTER_API_KEY),
     GROQ_API_KEY: Boolean(process.env.GROQ_API_KEY),
-    PRIMARY_MODEL: process.env.PRIMARY_MODEL || null,
-    FALLBACK_MODEL: process.env.FALLBACK_MODEL || null,
-    GROQ_MODEL: process.env.GROQ_MODEL || null,
-    OPENROUTER_MODEL: process.env.OPENROUTER_MODEL || null,
     FIREBASE_PROJECT_ID: Boolean(process.env.FIREBASE_PROJECT_ID),
     FIREBASE_CLIENT_EMAIL: Boolean(process.env.FIREBASE_CLIENT_EMAIL),
     FIREBASE_PRIVATE_KEY: Boolean(process.env.FIREBASE_PRIVATE_KEY),
@@ -44,9 +28,10 @@ export async function diagnoseHandler(req: Request, res: Response): Promise<void
     ok: true,
     service: 'supportapp-backend',
     time: new Date().toISOString(),
-    primaryProvider,
-    primaryModel,
-    fallbackModel,
+    primaryProvider: 'groq',
+    primaryModel: CHAT_MODELS.primary,
+    fallbackModel: CHAT_MODELS.fallback,
+    secondFallbackModel: CHAT_MODELS.final,
     env,
   };
 
@@ -123,7 +108,7 @@ export async function diagnoseHandler(req: Request, res: Response): Promise<void
         Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
       },
       body: JSON.stringify({
-        model: groqModel,
+        model: CHAT_MODELS.primary,
         messages: [{ role: 'user', content: 'Reply with the single word: OK' }],
         max_tokens: 128,
         temperature: 0,
