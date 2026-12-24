@@ -33,7 +33,7 @@ export async function ensureAutoTrial(
   developerClaim?: boolean
 ): Promise<TrialGrant | null> {
   try {
-    if (await isDeveloperAccount(uid, email ?? undefined, developerClaim)) return null;
+    if (await isDeveloperAccount(uid, developerClaim)) return null;
 
     // Cheap pre-check; the transaction below is the real guard.
     const snap = await db.collection(SUBSCRIPTIONS_COLLECTION).doc(uid).get();

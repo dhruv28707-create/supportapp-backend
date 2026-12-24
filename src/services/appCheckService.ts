@@ -28,10 +28,11 @@ export async function verifyAppCheckToken(req: Request): Promise<AppCheckResult>
     // (throttle-tolerant). Set APP_CHECK_CONSUME=true once clients use
     // single-use tokens to make a stolen token unreplayable.
     const consume = process.env.APP_CHECK_CONSUME === 'true';
-    await appCheck.verifyToken(token, { consume });
+    const result = await appCheck.verifyToken(token, { consume });
+    if (consume && result.alreadyConsumed) return 'invalid';
     return 'valid';
-  } catch (error) {
-    console.warn('[app-check] Token verification failed:', error);
+  } catch {
+    console.warn('[app-check] Token verification failed');
     return 'invalid';
   }
 }

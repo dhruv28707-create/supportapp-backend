@@ -16,8 +16,10 @@ export function sendToAllUsers(title: string, body: string): Promise<string> {
   });
 }
 export function validateNotification(value: unknown): { title: string; body: string } | null {
-  const title = typeof (value as any)?.title === 'string' ? (value as any).title.trim() : '';
-  const body = typeof (value as any)?.body === 'string' ? (value as any).body.trim() : '';
+  if (!value || typeof value !== 'object') return null;
+  const data = value as { title?: unknown; body?: unknown };
+  const title = typeof data.title === 'string' ? data.title.trim() : '';
+  const body = typeof data.body === 'string' ? data.body.trim() : '';
   return title && body && title.length <= MAX_TITLE && body.length <= MAX_BODY ? { title, body } : null;
 }
 

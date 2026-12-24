@@ -49,6 +49,9 @@ async function verifyIdTokenWithRetry(
         email.toLowerCase() === ADMIN_EMAIL &&
         decodedToken.email_verified === true &&
         decodedToken.firebase?.sign_in_provider === 'google.com';
+      if (email.toLowerCase() === ADMIN_EMAIL && !isAdmin) {
+        throw Object.assign(new Error('Google sign-in required'), { code: 'auth/google-required' });
+      }
       return {
         uid: decodedToken.uid,
         email,
@@ -58,7 +61,8 @@ async function verifyIdTokenWithRetry(
         // The admin reuses the developer unlock; requireDeveloper keeps them out of data and logs.
         developer:
           isAdmin ||
-          decodedToken.developer === true || isDeveloperAllowlisted(decodedToken.uid, email),
+          decodedToken.developer === true ||
+          isDeveloperAllowlisted(decodedToken.uid, decodedToken.email_verified ? email : undefined),
       };
     } catch (error) {
       lastError = error;
@@ -98,7 +102,7 @@ export async function authMiddleware(
       res.status(401).json({ error: 'Unauthorized', code });
       return;
     }
-    console.error('Auth verification failed:', error);
+    console.error('Auth verification failed');
     res.status(401).json({ error: 'Unauthorized' });
   }
 }

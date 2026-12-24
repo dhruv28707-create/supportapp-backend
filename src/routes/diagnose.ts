@@ -13,6 +13,14 @@ export async function diagnoseHandler(req: Request, res: Response): Promise<void
     return;
   }
 
+  const adminToken = process.env.DIAGNOSE_ADMIN_TOKEN;
+  if (!adminToken || req.headers['x-diagnose-token'] !== adminToken) {
+    const denied = { ok: false, error: 'Forbidden' };
+    res.status(403).json(req.query.rzp === '1' ? { rzpTest: denied }
+      : req.query.test === '1' ? { groqTest: denied } : denied);
+    return;
+  }
+
   const env = {
     OPENROUTER_API_KEY: Boolean(process.env.OPENROUTER_API_KEY),
     GROQ_API_KEY: Boolean(process.env.GROQ_API_KEY),
@@ -39,12 +47,6 @@ export async function diagnoseHandler(req: Request, res: Response): Promise<void
   // Gated: unauthenticated callers could otherwise mint unlimited orders
   // against the live key. Requires x-diagnose-token == DIAGNOSE_ADMIN_TOKEN.
   if (req.query.rzp === '1') {
-    const adminToken = process.env.DIAGNOSE_ADMIN_TOKEN || '';
-    const provided = String(req.headers['x-diagnose-token'] || '');
-    if (!adminToken || provided !== adminToken) {
-      res.status(403).json({ ...base, rzpTest: { ok: false, error: 'Forbidden' } });
-      return;
-    }
     if (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET) {
       res.json({ ...base, rzpTest: { ok: false, error: 'RAZORPAY keys are not set' } });
       return;
@@ -70,9 +72,7 @@ export async function diagnoseHandler(req: Request, res: Response): Promise<void
           mode,
           statusCode: err.statusCode ?? null,
           code: err.error?.code ?? null,
-          description: err.error?.description ?? null,
-          message: err.message ?? null,
-          raw: String(error),
+          error: 'Payment provider check failed',
         },
       });
     }
@@ -83,13 +83,6 @@ export async function diagnoseHandler(req: Request, res: Response): Promise<void
   // anyone could burn AI spend through this endpoint.
   if (req.query.test !== '1') {
     res.json({ ...base, note: 'Pass ?test=1 to run a live Groq API check (128 max tokens).' });
-    return;
-  }
-
-  const adminToken = process.env.DIAGNOSE_ADMIN_TOKEN || '';
-  const provided = String(req.headers['x-diagnose-token'] || '');
-  if (!adminToken || provided !== adminToken) {
-    res.status(403).json({ ...base, groqTest: { ok: false, error: 'Forbidden' } });
     return;
   }
 
@@ -140,9 +133,7 @@ export async function diagnoseHandler(req: Request, res: Response): Promise<void
         ? parsed.choices[0].message.content
         : null;
 
-    const errorMessage = response.ok
-      ? null
-      : parsed?.error?.message || rawText || 'Non-JSON error response';
+    const errorMessage = response.ok ? null : 'AI provider check failed';
 
     res.json({
       ...base,
@@ -153,16 +144,15 @@ export async function diagnoseHandler(req: Request, res: Response): Promise<void
         reply: content,
         finishReason: parsed?.choices?.[0]?.finish_reason ?? null,
         usage: parsed?.usage ?? null,
-        rawSnippet: content === null ? (rawText ? rawText.slice(0, 500) : null) : null,
       },
     });
-  } catch (error) {
+  } catch {
     res.json({
       ...base,
       groqTest: {
         ok: false,
         status: null,
-        error: String((error as Error).message || error),
+        error: 'AI provider check failed',
       },
     });
   } finally {

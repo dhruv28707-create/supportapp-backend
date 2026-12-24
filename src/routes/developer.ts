@@ -11,6 +11,7 @@ import {
   getDeveloperCollections,
   getProviderUsage,
   isDeveloperAccount,
+  isDeveloperAllowlisted,
   isDeveloperCollection,
   listAuthUsers,
   serializeFirestoreValue,
@@ -150,7 +151,8 @@ export async function getDeveloperUserHandler(
       db.collection('payments').where('uid', '==', uid).limit(20).get(),
     ]);
 
-    const developer = await isDeveloperAccount(uid, record.email);
+    const developer = await isDeveloperAccount(uid,
+      isDeveloperAllowlisted(uid, record.emailVerified ? record.email : undefined));
     const effectivePlan = await getPlanState(uid, developer);
 
     res.json({

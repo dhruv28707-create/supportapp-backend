@@ -1,173 +1,48 @@
 rules_version = '2';
 
-// SAFESPACE Firestore security rules.
-//
-// Deploy with:  firebase deploy --only firestore:rules
-// (requires a firebase.json entry pointing at this file, or paste the same
-// content into Firebase Console > Firestore > Rules).
-//
-// Design notes:
-// - Developer/admin access is server-side only (Admin SDK + signed custom
-//   claim or the server env allowlist). There is NO client-writable developer
-//   override: users/{uid}.isDeveloper/developer/unlimited are protected, and
-//   subscriptions is server-only. The /api/developer/* routes enforce this.
-// - Everything not explicitly matched below is DENIED. Do not add a catch
-//   -all "admin-only" fallback: a deliberate deny is louder than a silent
-//   one and never hides access bugs.
-// - Client-writable docs must never be able to grant premium access. Plan
-//   state lives in `subscriptions` and `payments`, which only the Admin SDK
-//   writes. See src/services/messageService.ts / subscriptionService.ts.
+// Deploy from supportapp-backend. Keep both projects' copies identical.
+// The Admin SDK manages roles, eligibility, billing and account deletion.
 service cloud.firestore {
   match /databases/{database}/documents {
+    function owner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
 
-    // ---------------------------------------------------------------
-    // users/{uid} — the user's own profile.
-    // ---------------------------------------------------------------
+    function adultOwner(uid) {
+      return owner(uid) &&
+        get(/databases/$(database)/documents/accountEligibility/$(uid)).data.adult == true;
+    }
+
+    function profileFields() {
+      return ['firstName', 'lastName', 'gender', 'emergencyContact'];
+    }
+
     match /users/{uid} {
-      // Owner can read their own doc.
-      allow get: if isOwner(uid);
+      allow get: if owner(uid);
+      // Registration creates a profile before the app asks for a date of birth.
+      allow create: if owner(uid)
+        && request.resource.data.tier == 'free'
+        && request.resource.data.keys().hasOnly(profileFields().concat(
+          ['email', 'tier', 'createdAt', 'agreedToTermsAt']));
+      allow update: if owner(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(profileFields());
 
-      // Self-signup creation: a NEW profile must start as tier 'free' and
-      // may not set any protected server-managed fields (tier is required and
-      // checked here; every other protected field must be absent entirely).
-      // Prevents a client from self-promoting to paid/admin at creation time.
-      allow create: if isOwner(uid)
-                    && request.resource.data.tier == 'free'
-                    && !createTouchesProtectedFields();
-
-      // Owner can update their own doc, but never the fields that control
-      // access or identity: tier, plan, role, isDeveloper, premium, quota
-      // counters, expiry, payment references. Those belong to the backend.
-      allow update: if isOwner(uid)
-                    && !touchesProtectedUserFields();
-
-      // Owner may delete their own profile doc (account deletion support).
-      allow delete: if isOwner(uid);
-
-      // Nobody can LIST users — one user's data is only reachable by that
-      // user, never by queries across the collection.
-      allow list: if false;
-
-      // ---------------------------------------------------------------
-      // Chat history — written by the APP, stored under the user's own doc:
-      //   users/{uid}/conversations/{id}
-      //   users/{uid}/conversations/{id}/messages/{messageId}
-      //
-      // Firestore rules do NOT cascade to subcollections: without these
-      // matches, every client write fell through to the catch-all deny below,
-      // so the app's chat send threw [firestore/permission-denied] BEFORE it
-      // ever called POST /api/chat — users saw a generic "couldn't respond"
-      // message while the backend logged nothing at all. Access stays scoped
-      // to the owner's own uid.
-      // ---------------------------------------------------------------
       match /conversations/{conversationId} {
-        // read covers both get and the history screen's list/orderBy query.
-        allow read, write: if isOwner(uid);
+        allow read, write: if adultOwner(uid);
 
         match /messages/{messageId} {
-          allow read, write: if isOwner(uid);
+          allow read, write: if adultOwner(uid);
         }
       }
     }
 
-    // ---------------------------------------------------------------
-    // payments/{orderId} — financial records. Server/admin only writes.
-    // ---------------------------------------------------------------
     match /payments/{orderId} {
-      // The owner of an order can read that single order doc (their own
-      // receipt). All writes — including the status:'paid' grant — come from
-      // the Admin SDK (webhook / payment-verify), which bypasses these rules.
-      allow get: if isOwner(resource.data.uid);
-
-      // No client-side create/update/delete: order creation, verification
-      // and grant all happen server-side via the API.
-      // Deliberately NOT even a signed-in-list guard here: list is denied so
-      // no user can ever enumerate other users' payments.
-      allow list: if false;
-      allow create, update, delete: if false;
+      allow get: if owner(resource.data.uid);
     }
 
-    // ---------------------------------------------------------------
-    // subscriptions/{uid} — server-only plan/quota state.
-    // ---------------------------------------------------------------
-    match /subscriptions/{uid} {
-      // Fully inaccessible to clients: the backend reads/writes it with the
-      // Admin SDK. Exposing it would let clients see internal quota logic
-      // and tempt them into writing it — plan trust must stay server-side.
-      allow read, write: if false;
-    }
-
-    // ---------------------------------------------------------------
-    // rateLimits/{key} — abuse counters keyed like "chat:<uid>".
-    // ---------------------------------------------------------------
-    match /rateLimits/{docId} {
-      // Server-only, like subscriptions.
-      allow read, write: if false;
-    }
-
-    // Age eligibility is sensitive personal data and is only written/read by
-    // the backend after an authenticated age check.
-    match /accountEligibility/{uid} {
-      allow read, write: if false;
-    }
-
-    // ---------------------------------------------------------------
-    // trialGuards/{key} — durable "trial already used" ledger (uid-keyed +
-    // hashed-email-keyed docs). Deliberately NOT deleted by DELETE
-    // /api/account so deleting and re-signing up can never restart the
-    // once-ever free trial. Billing-integrity metadata only: no user
-    // content, no message data. Server-only.
-    // ---------------------------------------------------------------
-    match /trialGuards/{docId} {
-      allow read, write: if false;
-    }
-
-    // ---------------------------------------------------------------
-    // Anything else — explicit deny.
-    // ---------------------------------------------------------------
-    // New collections must be added above with deliberate per-collection
-    // rules. This match makes the default loud: every unlisted collection
-    // denies clients entirely instead of silently relying on some broad
-    // fallback.
+    // No direct access to subscription, eligibility, trial, rate-limit or log data.
     match /{document=**} {
       allow read, write: if false;
-    }
-
-    // ------------------------- helpers ------------------------------
-    function isOwner(uid) {
-      return request.auth != null && request.auth.uid == uid;
-    }
-
-    // Fields the client may never create or mutate on its own user doc.
-    // If a write changes any of these, the whole write is rejected.
-    function protectedUserFields() {
-      return [
-        'tier', 'plan', 'role', 'isDeveloper', 'developer', 'unlimited',
-        'premium', 'isAdmin', 'admin', 'messageCount', 'messagesUsed',
-        'expiresAt', 'razorpayOrderId', 'lastOrderId', 'subscriptionStatus',
-      ];
-    }
-
-    // The same list minus 'tier'. On CREATE there is no existing doc, so
-    // `resource.data` is unavailable and we can't diff; instead require that
-    // none of these fields appear in the new document at all (tier itself is
-    // separately required to be present and 'free' by the create rule).
-    function protectedUserFieldsExceptTier() {
-      return [
-        'plan', 'role', 'isDeveloper', 'developer', 'unlimited', 'premium',
-        'isAdmin', 'admin', 'messageCount', 'messagesUsed', 'expiresAt',
-        'razorpayOrderId', 'lastOrderId', 'subscriptionStatus',
-      ];
-    }
-
-    function createTouchesProtectedFields() {
-      return request.resource.data.keys().hasAny(protectedUserFieldsExceptTier());
-    }
-
-    // On UPDATE the pre-write doc exists, so diff old vs new state.
-    function touchesProtectedUserFields() {
-      return request.resource.data.diff(resource.data)
-             .affectedKeys().hasAny(protectedUserFields());
     }
   }
 }

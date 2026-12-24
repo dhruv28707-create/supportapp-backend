@@ -32,7 +32,7 @@ export async function trialStartHandler(
   const uid = req.user!.uid;
 
   // Developer accounts already have Ultimate; don't consume their one trial.
-  if (await isDeveloperAccount(uid, req.user!.email, req.user!.developer)) {
+  if (await isDeveloperAccount(uid, req.user!.developer)) {
     res.status(409).json({
       error: 'Developer accounts already have full access. No trial needed.',
       code: 'developer_account',

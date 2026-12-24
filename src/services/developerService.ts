@@ -40,10 +40,10 @@ export function getDeveloperAllowlist(): DeveloperAllowlist {
   return { uids: parseList(process.env.DEVELOPER_UIDS), emails };
 }
 
-export function isDeveloperAllowlisted(uid: string, email?: string): boolean {
+export function isDeveloperAllowlisted(uid: string, verifiedEmail?: string): boolean {
   const { uids, emails } = getDeveloperAllowlist();
   if (uids.has(uid)) return true;
-  return Boolean(email && emails.has(email.toLowerCase()));
+  return Boolean(verifiedEmail && emails.has(verifiedEmail.toLowerCase()));
 }
 
 /**
@@ -54,10 +54,9 @@ export function isDeveloperAllowlisted(uid: string, email?: string): boolean {
  */
 export async function isDeveloperAccount(
   uid: string,
-  email?: string,
   claim = false
 ): Promise<boolean> {
-  if (claim || isDeveloperAllowlisted(uid, email)) return true;
+  if (claim || isDeveloperAllowlisted(uid)) return true;
 
   try {
     const profile = await db.collection('users').doc(uid).get();

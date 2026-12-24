@@ -7,6 +7,9 @@ import {
   resetAll,
   mockDb,
   mockFetch,
+  mockAuth,
+  mockMessaging,
+  mockAppCheck,
   jsonResponse,
   mockRazorpayPaymentsFetch,
   mockRazorpayOrdersCreate,
@@ -17,6 +20,53 @@ const app = createApp();
 
 beforeEach(() => {
   resetAll();
+});
+
+describe('privileged access and private responses', () => {
+  const notify = () => request(app).post('/api/admin/notify').set(authHeader())
+    .send({ title: 'Test', body: 'Fixture' });
+  const admin = { uid: 'admin', email: 'piyush28707@gmail.com', email_verified: true,
+    firebase: { sign_in_provider: 'google.com' } };
+
+  it('requires a verified Google session for the reserved account', async () => {
+    mockAuth.verifyIdToken.mockResolvedValueOnce({ ...admin, email_verified: false })
+      .mockResolvedValueOnce({ ...admin, firebase: { sign_in_provider: 'password' } });
+    expect((await notify()).status).toBe(401);
+    expect((await notify()).status).toBe(401);
+    expect(mockMessaging.send).not.toHaveBeenCalled();
+  });
+
+  it('limits manual broadcasts and keeps the sender out of developer data', async () => {
+    mockAuth.verifyIdToken.mockResolvedValue(admin);
+    for (let i = 0; i < 5; i++) expect((await notify()).status).toBe(200);
+    expect((await notify()).status).toBe(429);
+    expect(mockMessaging.send).toHaveBeenCalledTimes(5);
+    const denied = await request(app).get('/api/developer/overview').set(authHeader());
+    expect(denied.status).toBe(403);
+    expect(denied.headers['cache-control']).toContain('no-store');
+    expect(denied.headers['x-powered-by']).toBeUndefined();
+  });
+
+  it('only uses verified email addresses for developer grants', async () => {
+    vi.stubEnv('DEVELOPER_EMAILS', 'dev@example.org');
+    const user = { uid: 'u1', email: 'dev@example.org' };
+    mockAuth.verifyIdToken.mockResolvedValue(user);
+    const overview = () => request(app).get('/api/developer/overview').set(authHeader());
+    expect((await overview()).status).toBe(403);
+    mockAuth.verifyIdToken.mockResolvedValue({ ...user, email_verified: true });
+    expect((await overview()).status).toBe(200);
+  });
+
+  it('rejects a consumed token when App Check consumption is enabled', async () => {
+    vi.stubEnv('ENABLE_APP_CHECK', 'true');
+    vi.stubEnv('APP_CHECK_CONSUME', 'true');
+    primeAuth();
+    mockAppCheck.verifyToken.mockResolvedValue({ alreadyConsumed: true });
+    const res = await request(app).post('/api/chat').set(authHeader())
+      .set('x-firebase-appcheck', 'fixture').send({ message: 'hello', personality: 'Brother' });
+    expect(res.body.code).toBe('app_check_invalid');
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
 });
 
 describe('payment-order throttle-first', () => {
@@ -176,7 +226,11 @@ describe('diagnose gate', () => {
 
     process.env.ENABLE_DIAGNOSE = 'true';
     process.env.PRIMARY_MODEL = 'custom/primary';
-    const enabled = await request(app).get('/api/diagnose');
+    vi.stubEnv('DIAGNOSE_ADMIN_TOKEN', 'diag-secret');
+    const denied = await request(app).get('/api/diagnose');
+    expect(denied.status).toBe(403);
+    expect(denied.body.env).toBeUndefined();
+    const enabled = await request(app).get('/api/diagnose').set('x-diagnose-token', 'diag-secret');
     expect(enabled.status).toBe(200);
     // Legacy model overrides must not silently select a paid fallback.
     expect(enabled.body.primaryProvider).toBe('groq');

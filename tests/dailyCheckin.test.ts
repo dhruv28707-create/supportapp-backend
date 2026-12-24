@@ -5,8 +5,8 @@ import { mockMessaging } from './setup';
 import { dailyCheckinHandler } from '../src/routes/dailyCheckin';
 
 const run = async (authorization?: string) => {
-  const res: any = { status: vi.fn().mockReturnThis(), json: vi.fn() };
-  await dailyCheckinHandler({ headers: { authorization } } as any, res);
+  const res = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+  await dailyCheckinHandler({ headers: { authorization } } as never, res as never);
   return res;
 };
 

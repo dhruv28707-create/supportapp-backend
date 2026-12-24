@@ -1,0 +1,53 @@
+// Run from the backend with both repositories installed side by side:
+// firebase emulators:exec --only firestore --project demo-safespace "node scripts/checkFirestore.cjs"
+const assert = require('node:assert/strict');
+const { createRequire } = require('node:module');
+const path = require('node:path');
+const fs = require('node:fs');
+const client = createRequire(path.resolve('../supportapp/package.json'));
+const { initializeApp } = client('firebase/app');
+const { getFirestore, connectFirestoreEmulator, doc, setDoc, getDoc, updateDoc,
+  writeBatch, setLogLevel } = client('firebase/firestore');
+const admin = require('firebase-admin');
+
+const projectId = 'demo-safespace';
+const host = process.env.FIRESTORE_EMULATOR_HOST || '';
+assert.match(host, /^(127\.0\.0\.1|localhost):\d+$/);
+assert.equal(process.env.GCLOUD_PROJECT, projectId);
+const rules = file => fs.readFileSync(file, 'utf8').replace(/\r/g, '');
+assert.equal(rules('firestore.rules'), rules('../supportapp/firestore.rules'));
+setLogLevel('silent');
+const server = admin.initializeApp({ projectId }).firestore();
+function user(uid) {
+  const db = getFirestore(initializeApp({ projectId }, uid));
+  connectFirestoreEmulator(db, host.split(':')[0], Number(host.split(':')[1]), {
+    mockUserToken: { sub: uid },
+  });
+  return db;
+}
+const denied = action => assert.rejects(action, { code: 'permission-denied' });
+async function check() {
+  const owner = user('alice');
+  const other = user('bob');
+  const profile = doc(owner, 'users/alice');
+  const conversation = doc(profile, 'conversations/test');
+  await denied(setDoc(profile, { tier: 'free', developer: true }));
+  await setDoc(profile, { firstName: 'Alice', tier: 'free', emergencyContact: null });
+  await updateDoc(profile, { firstName: 'A' });
+  await denied(updateDoc(profile, { isDeveloper: true }));
+  await denied(updateDoc(profile, { tier: 'ultimate' }));
+  await denied(getDoc(doc(other, profile.path)));
+  await denied(setDoc(conversation, { messageCount: 1 }));
+  await denied(setDoc(doc(owner, 'accountEligibility/alice'), { adult: true }));
+  await server.doc('accountEligibility/alice').set({ adult: true });
+  const message = doc(conversation, 'messages/first');
+  const batch = writeBatch(owner);
+  batch.set(conversation, { messageCount: 1 });
+  batch.set(message, { text: 'fixture' });
+  await batch.commit();
+  assert.equal((await getDoc(message)).data().text, 'fixture');
+  await denied(getDoc(doc(other, message.path)));
+  await denied(setDoc(doc(owner, 'subscriptions/alice'), { plan: 'ultimate' }));
+  console.log('Local profile, eligibility, chat and subscription rule checks passed.');
+}
+check().then(() => process.exit(0), error => { console.error(error); process.exit(1); });

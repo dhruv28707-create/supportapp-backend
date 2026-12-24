@@ -2,10 +2,10 @@ import { db } from '../config/firebaseAdmin';
 
 export const AGE_ELIGIBILITY_COLLECTION = 'accountEligibility';
 
-export type AgeEligibility = {
+export interface AgeEligibility {
   dateOfBirth: string;
   age: number;
-};
+}
 
 export class InvalidDateOfBirthError extends Error {}
 export class UnderageError extends Error {}

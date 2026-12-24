@@ -33,7 +33,7 @@ export async function paymentOrderHandler(req: AuthenticatedRequest, res: Respon
   const uid = req.user!.uid;
 
   // Developer accounts already have every plan; never create a real charge.
-  if (await isDeveloperAccount(uid, req.user!.email, req.user!.developer)) {
+  if (await isDeveloperAccount(uid, req.user!.developer)) {
     res.status(409).json({
       error: 'Developer accounts already have full access. No purchase needed.',
       code: 'developer_account',

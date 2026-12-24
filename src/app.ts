@@ -66,6 +66,13 @@ function rawDrainBody(limitBytes: number) {
 
 export function createApp(): express.Express {
   const app = express();
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    // Only public endpoints such as the version check may opt into caching.
+    res.set('Cache-Control', 'private, no-store');
+    res.set('X-Content-Type-Options', 'nosniff');
+    next();
+  });
 
   // Reject disallowed browser origins up front, matching the Vercel wrapper
   // (enforceCors). The cors middleware alone only omits the response header,
@@ -160,7 +167,13 @@ export function createApp(): express.Express {
   app.delete('/api/account', authMiddleware, deleteAccountHandler);
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-    console.error('Unhandled error:', err);
+    // Parser errors can contain the original request body, including chat text.
+    const type = (err as { type?: string } | null)?.type;
+    if (type === 'entity.parse.failed' || type === 'entity.too.large') {
+      res.status(type === 'entity.too.large' ? 413 : 400).json({ error: 'Invalid request body' });
+      return;
+    }
+    console.error('Unhandled API error');
     res.status(500).json({ error: 'Internal server error' });
   });
 

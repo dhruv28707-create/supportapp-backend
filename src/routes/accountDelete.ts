@@ -30,7 +30,7 @@ export async function deleteAccountHandler(
   // Guard the admin account against accidental deletion from the app. The
   // operator can revoke developer status first (scripts/grant-developer.ts
   // --revoke) and then delete normally.
-  if (await isDeveloperAccount(uid, req.user!.email, req.user!.developer)) {
+  if (await isDeveloperAccount(uid, req.user!.developer)) {
     res.status(403).json({
       error: 'Developer accounts cannot be deleted from the app. Revoke developer status first.',
       code: 'developer_account',
