@@ -8,11 +8,14 @@ const MAX_BODY = 500;
 /** Every app install subscribes to this topic, so no device tokens are stored. */
 export const ALL_USERS_TOPIC = 'all_users';
 
-export function sendToAllUsers(title: string, body: string): Promise<string> {
+export function sendToAllUsers(title: string, body: string, checkinDay?: string): Promise<string> {
   return messaging.send({
     topic: ALL_USERS_TOPIC,
     notification: { title, body },
-    android: { priority: 'high' },
+    android: {
+      priority: 'high',
+      ...(checkinDay && { ttl: 60 * 60 * 1000, notification: { tag: 'checkin-' + checkinDay } }),
+    },
   });
 }
 export function validateNotification(value: unknown): { title: string; body: string } | null {

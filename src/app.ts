@@ -134,7 +134,7 @@ export function createApp(): express.Express {
   app.get('/api/pricing', pricingCatalogHandler);
   app.post('/api/pricing/quote', pricingQuoteHandler);
 
-  // 6 PM IST check-in, triggered by the cron in vercel.json.
+  // Prepare the 6 PM IST check-in before the delivery window.
   app.get('/api/cron/daily-checkin', dailyCheckinHandler);
 
   // Public: min/latest app build numbers for the in-app update popup.

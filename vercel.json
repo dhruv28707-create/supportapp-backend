@@ -6,11 +6,20 @@
   "buildCommand": "npm run typecheck",
   "outputDirectory": "public",
   "functions": {
+    "api/checkin-worker.ts": {
+      "maxDuration": 60,
+      "experimentalTriggers": [{
+        "type": "queue/v2beta",
+        "topic": "safespace-daily-checkin",
+        "retryAfterSeconds": 60,
+        "maxDeliveries": 5
+      }]
+    },
     "api/[[...route]].ts": {
       "maxDuration": 60
     }
   },
-  "crons": [{ "path": "/api/cron/daily-checkin", "schedule": "30 12 * * *" }],
+  "crons": [{ "path": "/api/cron/daily-checkin", "schedule": "0 11 * * *" }],
   "rewrites": [
     { "source": "/api/:path*", "destination": "/api/[[...route]]" }
   ],

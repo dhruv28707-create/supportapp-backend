@@ -1,0 +1,8 @@
+.env
+.env.*
+.freebuff/
+*.log
+dist/
+node_modules/
+.git/
+.vercel/

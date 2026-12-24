@@ -4,10 +4,13 @@
   "description": "SAFESPACE Backend - Emotional Support App with 13 AI Personalities",
   "main": "dist/index.js",
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "overrides": {
-    "uuid": "^11.1.1"
+    "uuid": "^11.1.1",
+    "@vercel/queue": {
+      "minimatch": "^11.0.8"
+    }
   },
   "scripts": {
     "build": "tsc",
@@ -26,6 +29,7 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "@vercel/queue": "0.12.1",
     "axios": "^1.19.0",
     "cors": "^2.8.5",
     "dotenv": "^17.4.2",
