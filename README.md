@@ -149,22 +149,7 @@ Set on Vercel: `APP_MIN_VERSION_CODE` (builds below it are blocked until updated
 
 ### GET /api/plans
 
-Public pricing catalog for the post-trial choice cards. No auth.
-
-```json
-{
-  "currency": "INR",
-  "options": [
-    { "id": "free", "plan": "free", "tier": null, "label": "Free", "amount": 0, "amountPaise": 0, "period": null, "recommended": false },
-    { "id": "pro_monthly", "plan": "pro", "tier": "pro_monthly", "label": "Pro Monthly", "amount": 179, "amountPaise": 17900, "period": "monthly", "recommended": false },
-    { "id": "pro_yearly", "plan": "pro", "tier": "pro_yearly", "label": "Pro Yearly", "amount": 699, "amountPaise": 69900, "period": "yearly", "recommended": false },
-    { "id": "ultimate_monthly", "plan": "ultimate", "tier": "ultimate_monthly", "label": "Ultimate Monthly", "amount": 199, "amountPaise": 19900, "period": "monthly", "recommended": true },
-    { "id": "ultimate_yearly", "plan": "ultimate", "tier": "ultimate_yearly", "label": "Ultimate Yearly", "amount": 799, "amountPaise": 79900, "period": "yearly", "recommended": false }
-  ]
-}
-```
-
-Render each option as a card. Paid cards pass `tier` to `POST /api/payment-order`; the free card needs no request (the account is already on free once the trial ends). Prices come from `TIER_PRICES`, so the shown amount always matches what the server charges. Each option also includes `description`, `highlights`, `messageLimit`, and `refreshHours` for rendering.
+Older clients receive the free option only. Use `GET /api/pricing` for personality prices and `POST /api/pricing/quote` for the selected total. Existing subscriptions remain valid through their original term.
 
 ### Automatic 7-day trial
 
@@ -202,27 +187,19 @@ Errors:
 | 409 | `{ code: 'trial_already_used' }` — this account already trialed |
 | 409 | `{ code: 'already_subscribed' }` — account already has a paid plan |
 
-Behavior: during the trial the user gets full Ultimate perks (all 8 personas, 200 msgs / 2h). When the 5 days end, the existing expiry downgrade returns them to `free`; the app then shows the `/api/plans` choice cards (free / pro / ultimate, monthly / yearly). A trial **never blocks `DELETE /api/account`**, and `POST /api/payment-cancel` ends it early (immediate downgrade). Buying an Ultimate tier at any point replaces the trial and keeps `trialUsed` set, so a trial can never be restarted.
+Behavior: during the trial the user gets full Ultimate perks (all 8 personas, 200 msgs / 2h). When the 5 days end, the existing expiry downgrade returns them to `free`; the app then shows the personality picker. A trial **never blocks `DELETE /api/account`**, and `POST /api/payment-cancel` ends it early (immediate downgrade). Buying an Ultimate tier at any point replaces the trial and keeps `trialUsed` set, so a trial can never be restarted.
 
 **The one-trial guarantee is churn-proof:** the flag is also recorded in a server-only `trialGuards` collection (one doc keyed by uid, one keyed by hashed email) that deliberately survives `DELETE /api/account` — so deleting the account and re-signing up with the same email can never restart the trial. The trial grant writes the guards transactionally, and a refusal backfills them for accounts that predate the ledger. Message quota is likewise a hard cap: consumes within the last 10 messages of the plan limit run transactionally with a fresh in-transaction read, so a concurrent burst cannot overshoot the limit.
 
 ### POST /api/payment-order
 
-Create a Razorpay order for a subscription tier. **Auth required.** Rate limited to 10 / 10 min / user.
+Create an authenticated Razorpay order for selected personalities. The server calculates the total in INR paise. Use the returned amount unchanged for checkout.
 
 ```json
-{ "tier": "pro_monthly" }
+{ "personas": ["Guide"], "plan": "pro", "period": "monthly" }
 ```
 
-Tiers & prices: `pro_monthly` ₹179 · `pro_yearly` ₹699 · `ultimate_monthly` ₹199 · `ultimate_yearly` ₹799.
-
-Response:
-
-```json
-{ "orderId": "order_xxx", "amount": 17900, "currency": "INR", "keyId": "rzp_test_xxx" }
-```
-
-`amount` is in paise; pass it to Razorpay Checkout as-is.
+Requests containing `tier` return `400 update_required`. Active bundle holders keep their original term and can buy individual personalities after expiry. Payment verification and webhooks continue handling orders issued before the change.
 
 ### POST /api/payment-verify
 

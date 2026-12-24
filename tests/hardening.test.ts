@@ -72,13 +72,13 @@ describe('privileged access and private responses', () => {
 describe('payment-order throttle-first', () => {
   it('rejects when over budget WITHOUT calling Razorpay', async () => {
     primeAuth('u1');
-    mockRazorpayOrdersCreate.mockResolvedValue({ id: 'order_x', amount: 17900, currency: 'INR' });
+    mockRazorpayOrdersCreate.mockResolvedValue({ id: 'order_x', amount: 4900, currency: 'INR' });
     // Exhaust 10/10min budget via the API itself.
     for (let i = 0; i < 10; i++) {
-      await request(app).post('/api/payment-order').set(authHeader()).send({ tier: 'pro_monthly' });
+      await request(app).post('/api/payment-order').set(authHeader()).send({ personas: ['Father'], plan: 'pro', period: 'monthly' });
     }
     mockRazorpayOrdersCreate.mockClear();
-    const res = await request(app).post('/api/payment-order').set(authHeader()).send({ tier: 'pro_monthly' });
+    const res = await request(app).post('/api/payment-order').set(authHeader()).send({ personas: ['Father'], plan: 'pro', period: 'monthly' });
     expect(res.status).toBe(429);
     expect(mockRazorpayOrdersCreate).not.toHaveBeenCalled();
   });
@@ -97,7 +97,7 @@ describe('payment-order pending cap', () => {
     const res = await request(app)
       .post('/api/payment-order')
       .set(authHeader())
-      .send({ tier: 'pro_monthly' });
+      .send({ personas: ['Father'], plan: 'pro', period: 'monthly' });
 
     expect(res.status).toBe(429);
     expect(mockRazorpayOrdersCreate).not.toHaveBeenCalled();
@@ -117,12 +117,12 @@ describe('payment-order pending cap', () => {
         { merge: false }
       );
     }
-    mockRazorpayOrdersCreate.mockResolvedValue({ id: 'order_new', amount: 17900, currency: 'INR' });
+    mockRazorpayOrdersCreate.mockResolvedValue({ id: 'order_new', amount: 4900, currency: 'INR' });
 
     const res = await request(app)
       .post('/api/payment-order')
       .set(authHeader())
-      .send({ tier: 'pro_monthly' });
+      .send({ personas: ['Father'], plan: 'pro', period: 'monthly' });
 
     expect(res.status).toBe(200);
     expect(mockRazorpayOrdersCreate).toHaveBeenCalledTimes(1);

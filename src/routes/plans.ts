@@ -1,11 +1,7 @@
 import { Request, Response } from 'express';
 import { getPlanOptions } from '../constants';
 
-/**
- * GET /api/plans — public pricing catalog (free, Ultimate Monthly, Yearly).
- * Paid options pass `tier` to POST /api/payment-order. Prices come from
- * TIER_PRICES so display always matches the charge.
- */
+/** Older clients can display Free. Paid selections use /api/pricing. */
 export async function plansHandler(_req: Request, res: Response): Promise<void> {
   res.json({
     currency: 'INR',

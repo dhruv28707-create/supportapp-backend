@@ -371,17 +371,17 @@ describe('POST /api/payment-order', () => {
     const instance = new razorpayConstructor({ key_id: 'k', key_secret: 's' });
     (instance.orders.create as ReturnType<typeof vi.fn>).mockResolvedValue({
       id: 'order_1',
-      amount: 17900,
+      amount: 4900,
       currency: 'INR',
     });
 
     const res = await request(app)
       .post('/api/payment-order')
       .set(authHeader())
-      .send({ tier: 'pro_monthly' });
+      .send({ personas: ['Father'], plan: 'pro', period: 'monthly' });
 
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ orderId: 'order_1', amount: 17900, currency: 'INR' });
+    expect(res.body).toMatchObject({ orderId: 'order_1', amount: 4900, currency: 'INR', keyId: 'test_key_id' });
     expect(mockDb.get('payments/order_1')).toMatchObject({ uid: 'u1', tier: 'pro_monthly', status: 'pending' });
   });
 

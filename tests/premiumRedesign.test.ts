@@ -220,15 +220,36 @@ describe('buying personas', () => {
     expect(res.body.code).toBe('plan_mismatch');
   });
 
-  it('rejects invalid selections and keeps legacy tiers until switched off', async () => {
+  it('rejects invalid selections', async () => {
     primeAuth('u1');
     expect((await order({ personas: [], plan: 'pro', period: 'monthly' })).status).toBe(400);
     expect((await order({ personas: ['Father'], plan: 'gold', period: 'monthly' })).status).toBe(400);
-    expect((await order({ tier: 'pro_monthly' })).status).toBe(200);
-    process.env.LEGACY_TIERS_ENABLED = 'false';
-    const off = await order({ tier: 'pro_monthly' }, 'order_9');
-    expect(off.status).toBe(400);
-    expect(off.body.code).toBe('update_required');
+  });
+
+  it.each(['pro_monthly', 'pro_yearly', 'ultimate_monthly', 'ultimate_yearly'])(
+    'rejects retired %s even with the old flag and a mixed request', async tier => {
+      primeAuth('u1');
+      process.env.LEGACY_TIERS_ENABLED = 'true';
+      for (const body of [{ tier }, { tier, personas: ['Father'], plan: 'pro', period: 'monthly' }]) {
+        const response = await order(body);
+        expect(response.status).toBe(400);
+        expect(response.body.code).toBe('update_required');
+      }
+      expect(mockRazorpayOrdersCreate).not.toHaveBeenCalled();
+      expect(mockDb.paths().filter(p => p.startsWith('payments/'))).toEqual([]);
+    }
+  );
+
+  it.each(['pro', 'ultimate'])('preserves active %s bundle access and expiry until it ends', async plan => {
+    primeAuth('u1');
+    const sub = { plan, status: 'active', personas: [], expiresAt: Date.now() + DAY, messageCount: 3, lastResetAt: Date.now() };
+    seedSub(sub);
+    const selection = { personas: ['Guide'], plan, period: 'monthly' };
+    expect((await order(selection)).status).toBe(409);
+    expect(mockRazorpayOrdersCreate).not.toHaveBeenCalled();
+    expect(mockDb.get('subscriptions/u1')).toMatchObject(sub);
+    seedSub({ ...sub, expiresAt: Date.now() - 1000 });
+    expect((await order(selection)).status).toBe(200);
   });
 
   it('clears bought personas when the term expires', async () => {

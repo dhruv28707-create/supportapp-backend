@@ -146,15 +146,9 @@ export const CHAT_MODELS = {
   final: 'nvidia/nemotron-3.5-lightning:free',
 } as const;
 
-// Prices in paise (₹1 = 100 paise). Single source of truth for order amounts.
-export const TIER_PRICES = {
-  pro_monthly: 17900, // ₹179
-  pro_yearly: 69900, // ₹699
-  ultimate_monthly: 19900, // ₹199
-  ultimate_yearly: 79900, // ₹799
-} as const;
-
-export type Tier = keyof typeof TIER_PRICES;
+// Keep billing identifiers for existing orders, refunds and subscription terms.
+// New prices come exclusively from the personality pricing matrix.
+export type Tier = 'pro_monthly' | 'pro_yearly' | 'ultimate_monthly' | 'ultimate_yearly';
 
 const TIER_TO_PLAN: Record<Tier, PlanType> = {
   pro_monthly: 'pro',
@@ -223,107 +217,21 @@ export function getTrialEligibilityWindowDays(): number {
   return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_TRIAL_ELIGIBILITY_WINDOW_DAYS;
 }
 
-/**
- * A selectable plan card. `tier` is the value POST /api/payment-order
- * expects; `null` for the free option (nothing to buy).
- */
-export interface PlanOption {
-  id: string;
-  plan: PlanType;
-  tier: Tier | null;
-  label: string;
-  description: string;
-  currency: 'INR';
-  /** Price in paise (₹1 = 100 paise). 0 for free. */
-  amountPaise: number;
-  /** Price in rupees, for display. */
-  amount: number;
-  period: 'monthly' | 'yearly' | null;
-  messageLimit: number;
-  refreshHours: number;
-  highlights: string[];
-  recommended: boolean;
-}
-
-/**
- * Post-trial choice cards: free, Pro Monthly/Yearly, Ultimate Monthly/Yearly.
- * Prices render from TIER_PRICES so display always matches the charge.
- */
-export function getPlanOptions(): PlanOption[] {
-  const deal = (plan: PlanType, period: 'monthly' | 'yearly' | null, tier: Tier | null, label: string, description: string, highlights: string[], recommended: boolean): PlanOption => {
-    const amountPaise = tier ? TIER_PRICES[tier] : 0;
-    return {
-      id: tier ?? 'free',
-      plan,
-      tier,
-      label,
-      description,
-      currency: 'INR',
-      amountPaise,
-      amount: amountPaise / 100,
-      period,
-      messageLimit: PLAN_CONFIG[plan].limit,
-      refreshHours: PLAN_CONFIG[plan].refreshMs / (60 * 60 * 1000),
-      highlights,
-      recommended,
-    };
-  };
-
-  return [
-    deal(
-      'free',
-      null,
-      null,
-      'Free',
-      'Keep chatting on the house. No card, no commitment.',
-      [`${PLAN_CONFIG.free.limit} messages every ${PLAN_CONFIG.free.refreshMs / (60 * 60 * 1000)} hours`, 'Sister & Brother'],
-      false
-    ),
-    deal(
-      'pro',
-      'monthly',
-      'pro_monthly',
-      'Pro Monthly',
-      'More room to talk, with Father, Mother, Best Friend and Mentor unlocked.',
-      [`${PLAN_CONFIG.pro.limit} messages every ${PLAN_CONFIG.pro.refreshMs / (60 * 60 * 1000)} hours`, 'Father, Mother, Best Friend & Mentor personas'],
-      false
-    ),
-    deal(
-      'pro',
-      'yearly',
-      'pro_yearly',
-      'Pro Yearly',
-      'Everything in Pro, billed yearly.',
-      [`${PLAN_CONFIG.pro.limit} messages every ${PLAN_CONFIG.pro.refreshMs / (60 * 60 * 1000)} hours`, 'Father, Mother, Best Friend & Mentor personas', 'Best value'],
-      false
-    ),
-    deal(
-      'ultimate',
-      'monthly',
-      'ultimate_monthly',
-      'Ultimate Monthly',
-      'All 8 personas and the highest message allowance.',
-      [`${PLAN_CONFIG.ultimate.limit} messages every ${PLAN_CONFIG.ultimate.refreshMs / (60 * 60 * 1000)} hours`, 'All 8 AI personas'],
-      true
-    ),
-    deal(
-      'ultimate',
-      'yearly',
-      'ultimate_yearly',
-      'Ultimate Yearly',
-      'Everything in Ultimate, billed yearly.',
-      [`${PLAN_CONFIG.ultimate.limit} messages every ${PLAN_CONFIG.ultimate.refreshMs / (60 * 60 * 1000)} hours`, 'All 8 AI personas', 'Best value'],
-      false
-    ),
-  ];
-}
-
-/**
- * Legacy all-persona tiers (`pro_monthly`, ...) on POST /api/payment-order.
- * Stays on until the new frontend ships so old app builds keep working; set
- * LEGACY_TIERS_ENABLED=false afterwards so the old bundles can't undercut
- * per-persona pricing.
- */
-export function areLegacyTiersEnabled(): boolean {
-  return String(process.env.LEGACY_TIERS_ENABLED ?? 'true').toLowerCase() !== 'false';
+/** Keep the legacy catalog response shape for older clients. */
+export function getPlanOptions() {
+  return [{
+    id: 'free',
+    plan: 'free',
+    tier: null,
+    label: 'Free',
+    description: 'Keep chatting on the house. No card, no commitment.',
+    currency: 'INR',
+    amountPaise: 0,
+    amount: 0,
+    period: null,
+    messageLimit: PLAN_CONFIG.free.limit,
+    refreshHours: PLAN_CONFIG.free.refreshMs / (60 * 60 * 1000),
+    highlights: [`${PLAN_CONFIG.free.limit} messages every ${PLAN_CONFIG.free.refreshMs / (60 * 60 * 1000)} hours`, 'Sister & Brother'],
+    recommended: false,
+  }];
 }
