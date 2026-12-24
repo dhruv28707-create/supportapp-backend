@@ -1,7 +1,9 @@
 import 'dotenv/config';
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
-import { authMiddleware } from './middleware/authMiddleware';
+import { otpHandler, requireEmailSession } from './routes/emailOtp';
+import { checkApp } from './services/appCheckService';
+import { authMiddleware as identify } from './middleware/authMiddleware';
 import { requireAdultEligibility } from './middleware/adultEligibilityMiddleware';
 import { getAgeEligibilityHandler, recordAgeEligibilityHandler } from './routes/ageEligibility';
 import { getUserPlanHandler } from './routes/userPlan';
@@ -137,6 +139,9 @@ export function createApp(): express.Express {
 
   // Public: min/latest app build numbers for the in-app update popup.
   app.get('/api/app-config', appConfigHandler);
+
+  app.post('/api/auth/otp', identify, checkApp(true), otpHandler);
+  const authMiddleware = [identify, checkApp(false), requireEmailSession];
 
   // Read-only developer/admin API. Every route inside is gated by
   // requireDeveloper (signed claim / env allowlist / protected Firestore flag).

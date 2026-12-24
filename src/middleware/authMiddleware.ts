@@ -3,7 +3,7 @@ import { auth } from '../config/firebaseAdmin';
 import { isDeveloperAllowlisted } from '../services/developerService';
 
 export interface AuthenticatedRequest extends Request {
-  user?: { uid: string; email: string; developer: boolean; isAdmin?: boolean };
+  user?: { uid: string; email: string; developer: boolean; isAdmin?: boolean; authTime?: number; provider?: string };
 }
 
 /**
@@ -29,7 +29,7 @@ const ADMIN_EMAIL = 'piyush28707@gmail.com';
 
 async function verifyIdTokenWithRetry(
   token: string
-): Promise<{ uid: string; email: string; developer: boolean; isAdmin: boolean }> {
+): Promise<{ uid: string; email: string; developer: boolean; isAdmin: boolean; authTime: number; provider: string }> {
   let lastError: unknown;
   for (let attempt = 0; attempt <= USER_NOT_FOUND_RETRY_DELAYS_MS.length; attempt++) {
     if (attempt > 0) {
@@ -54,6 +54,8 @@ async function verifyIdTokenWithRetry(
       }
       return {
         uid: decodedToken.uid,
+        authTime: decodedToken.auth_time,
+        provider: decodedToken.firebase?.sign_in_provider,
         email,
         // Signed claim (set by scripts/grant-developer.ts) or the server-side
         // env allowlist. The Firestore flag is checked only on admin routes.

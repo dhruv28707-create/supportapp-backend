@@ -62,7 +62,7 @@ describe('privileged access and private responses', () => {
     vi.stubEnv('APP_CHECK_CONSUME', 'true');
     primeAuth();
     mockAppCheck.verifyToken.mockResolvedValue({ alreadyConsumed: true });
-    const res = await request(app).post('/api/chat').set(authHeader())
+    const res = await request(app).post('/api/auth/otp').set(authHeader())
       .set('x-firebase-appcheck', 'fixture').send({ message: 'hello', personality: 'Brother' });
     expect(res.body.code).toBe('app_check_invalid');
     expect(mockFetch).not.toHaveBeenCalled();

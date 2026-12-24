@@ -1,0 +1,184 @@
+import { createHmac, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
+import nodemailer from 'nodemailer';
+import { NextFunction, Response } from 'express';
+import { db } from '../config/firebaseAdmin';
+import type { AuthenticatedRequest } from '../middleware/authMiddleware';
+import { extractClientIp } from '../utils/request';
+
+type Identity = NonNullable<AuthenticatedRequest['user']>;
+const minute = 60_000;
+const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function generateCode(): string {
+  for (;;) {
+    const code = Array.from({ length: 6 }, () => alphabet[randomInt(alphabet.length)]).join('');
+    if (/[A-Z]/.test(code) && /[0-9]/.test(code)) return code;
+  }
+}
+
+// One server-controlled rollout switch shared with the Firestore rules.
+async function policy() {
+  const config = await db.collection('security').doc('emailOtp').get();
+  if (!config.exists) return 'off';
+  const mode = config.data()?.mode;
+  if (!['off', 'preview', 'required'].includes(mode)) throw new Error('Invalid OTP configuration');
+  return mode;
+}
+
+function session(user: Identity) {
+  if (!user.authTime || !user.provider || !user.email || /[\r\n,;<>]/.test(user.email)) {
+    throw new Error('Sign-in with email required');
+  }
+  return db.collection('users').doc(user.uid).collection('otpSessions').doc(String(user.authTime));
+}
+
+function matches(user: Identity, data?: FirebaseFirestore.DocumentData) {
+  return data?.email === user.email && data?.provider === user.provider;
+}
+
+export async function requireEmailSession(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  try {
+    if (await policy() === 'required') {
+      const user = req.user!;
+      const data = (await session(user).get()).data();
+      if (!matches(user, data) || data?.verified !== true) {
+        res.status(403).json({ code: 'otp_required', error: 'Update or reopen SafeSpace to verify your email.' });
+        return;
+      }
+    }
+    next();
+  } catch {
+    res.status(503).json({ error: 'Cannot confirm sign-in. Please retry.' });
+  }
+}
+
+function digest(...parts: string[]) {
+  return createHmac('sha256', process.env.OTP_SECRET!).update(JSON.stringify(parts)).digest('hex');
+}
+
+function mailSettings() {
+  const provider = process.env.OTP_EMAIL_PROVIDER?.trim().toLowerCase() || 'resend';
+  if (provider === 'gmail') {
+    const user = process.env.GMAIL_USER?.trim();
+    const pass = process.env.GMAIL_APP_PASSWORD?.replace(/\s/g, '');
+    if (!user || !/^[a-z0-9.]+@gmail\.com$/i.test(user) || pass?.length !== 16) {
+      throw new Error('Incomplete Gmail configuration');
+    }
+    return { provider, user, pass } as const;
+  }
+  if (provider !== 'resend' || !process.env.RESEND_API_KEY || !process.env.OTP_FROM) {
+    throw new Error('Incomplete email configuration');
+  }
+  return { provider, key: process.env.RESEND_API_KEY, from: process.env.OTP_FROM } as const;
+}
+
+async function deliver(email: string, code: string) {
+  const settings = mailSettings();
+  const message = {
+    subject: 'Your SafeSpace verification code',
+    text: 'Your SafeSpace code is ' + code + '. It expires in 10 minutes. Never share it, even with SafeSpace support. If you did not request this, ignore this email. For help, start a new email from the app so your code stays private.',
+  };
+  if (settings.provider === 'gmail') {
+    const transport = nodemailer.createTransport({
+      host: 'smtp.gmail.com', port: 465, secure: true,
+      auth: { user: settings.user, pass: settings.pass },
+      connectionTimeout: 6000, greetingTimeout: 5000, socketTimeout: 10000,
+      disableFileAccess: true, disableUrlAccess: true,
+    });
+    // Wait for Gmail to accept the message before the Vercel function returns.
+    const result = await transport.sendMail({
+      ...message,
+      from: { name: 'SafeSpace', address: settings.user },
+      to: { name: '', address: email },
+    });
+    if (result.accepted.length !== 1) throw new Error('Delivery unavailable');
+    return;
+  }
+  const response = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + settings.key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...message, from: settings.from, to: [email] }),
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!response.ok) throw new Error('Delivery unavailable');
+}
+
+export async function otpHandler(req: AuthenticatedRequest, res: Response) {
+  try {
+    const user = req.user!;
+    const action = req.body?.action;
+    if (!['start', 'verify', 'resend'].includes(action)) {
+      res.status(400).json({ error: 'Invalid action.' });
+      return;
+    }
+    if (await policy() === 'off') {
+      res.json({ verified: true });
+      return;
+    }
+    const ref = session(user);
+    const { email, provider } = user;
+    if ((process.env.OTP_SECRET?.length ?? 0) < 32) {
+      throw new Error('Incomplete email configuration');
+    }
+    const answer = typeof req.body.code === 'string' ? req.body.code.trim().toUpperCase() : '';
+    const code = generateCode();
+    const nonce = randomUUID();
+    const ip = extractClientIp(req);
+    const limits = [
+      { key: digest('email', email.toLowerCase()), max: 5 },
+      ...(ip ? [{ key: digest('ip', ip), max: 60 }] : []),
+    ].map(item => ({ ...item, ref: db.collection('otpLimits').doc(item.key) }));
+
+    const result = await db.runTransaction(async tx => {
+      const data = (await tx.get(ref)).data();
+      const same = matches(user, data);
+      const now = Date.now();
+      if (same && data?.verified === true) return 'verified';
+      const active = same && data && data.expires > now && data.remaining > 0;
+      if (action === 'verify') {
+        if (!active || !data) return 'expired';
+        const supplied = digest(ref.path, data.nonce, answer);
+        if (!/^[A-Z0-9]{6}$/.test(answer) || !timingSafeEqual(Buffer.from(data.hash), Buffer.from(supplied))) {
+          tx.set(ref, { ...data, remaining: data.remaining - 1 });
+          return data.remaining === 1 ? 'expired' : 'incorrect';
+        }
+        // Replace the challenge atomically, removing the digest and nonce.
+        tx.set(ref, { email, provider, verified: true });
+        return 'verified';
+      }
+      if (action === 'start' && active) return 'pending';
+      mailSettings(); // Validate before charging the send limits.
+      const counters = await Promise.all(limits.map(item => tx.get(item.ref)));
+      const counts = counters.map(item => item.data() || {});
+      if (counts[0].last > now - minute) return 'limited';
+      if (counts.some((c, i) => c.until > now && c.count >= limits[i].max)) return 'limited';
+      counts.forEach((c, i) => {
+        const until = c.until > now ? c.until : now + 60 * minute;
+        tx.set(limits[i].ref, { last: now, until, count: c.until > now ? c.count + 1 : 1,
+          deleteAfter: new Date(until) });
+      });
+      tx.set(ref, { email, provider, nonce, hash: digest(ref.path, nonce, code),
+        expires: now + 10 * minute, remaining: 5, deleteAfter: new Date(now + 10 * minute) });
+      return 'send';
+    });
+    if (result === 'send') {
+      try {
+        await deliver(email, code);
+      } catch {
+        await db.runTransaction(async tx => {
+          if ((await tx.get(ref)).data()?.nonce === nonce) tx.delete(ref);
+        });
+        throw new Error('Delivery failed');
+      }
+    }
+    if (result === 'limited') {
+      res.status(429).json({ error: 'Wait a minute before requesting another code. Maximum five emails per hour.' });
+    } else if (result === 'expired' || result === 'incorrect') {
+      res.status(400).json({ error: result === 'expired' ? 'Code expired or attempts used. Request another code.' : 'Incorrect code. Try again.' });
+    } else {
+      res.json({ verified: result === 'verified' });
+    }
+  } catch {
+    res.status(503).json({ error: 'Email verification is unavailable. Please try again shortly.' });
+  }
+}

@@ -21,7 +21,8 @@ const server = admin.initializeApp({ projectId }).firestore();
 function user(uid) {
   const db = getFirestore(initializeApp({ projectId }, uid));
   connectFirestoreEmulator(db, host.split(':')[0], Number(host.split(':')[1]), {
-    mockUserToken: { sub: uid },
+    mockUserToken: { sub: uid, auth_time: 123, email: uid + '@example.org',
+      firebase: { sign_in_provider: 'password', identities: {} } },
   });
   return db;
 }
@@ -48,6 +49,19 @@ async function check() {
   assert.equal((await getDoc(message)).data().text, 'fixture');
   await denied(getDoc(doc(other, message.path)));
   await denied(setDoc(doc(owner, 'subscriptions/alice'), { plan: 'ultimate' }));
-  console.log('Local profile, eligibility, chat and subscription rule checks passed.');
+  const policy = server.doc('security/emailOtp');
+  await policy.set({ mode: 'preview' });
+  await getDoc(profile);
+  await policy.set({ mode: 'required' });
+  await denied(getDoc(profile));
+  await denied(getDoc(message));
+  const approval = { email: 'alice@example.org', provider: 'password', verified: true };
+  await denied(setDoc(doc(owner, 'users/alice/otpSessions/123'), approval));
+  await server.doc('users/alice/otpSessions/122').set(approval);
+  await denied(getDoc(profile));
+  await server.doc('users/alice/otpSessions/123').set(approval);
+  assert.equal((await getDoc(message)).data().text, 'fixture');
+  await denied(getDoc(doc(other, message.path)));
+  console.log('Local OTP, profile, eligibility, chat and subscription rule checks passed.');
 }
 check().then(() => process.exit(0), error => { console.error(error); process.exit(1); });

@@ -1,5 +1,13 @@
 import { Request, Response } from 'express';
 
+// The Gmail sender doubles as the public support inbox until a separate
+// domain is configured. Never return SMTP credentials or an unparsed From header.
+function supportEmail() {
+  const gmail = process.env.OTP_EMAIL_PROVIDER?.trim().toLowerCase() === 'gmail';
+  const address = process.env.SUPPORT_EMAIL?.trim() || (gmail && process.env.GMAIL_USER?.trim());
+  return address && /^[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(address) ? address : null;
+}
+
 /** Reads a positive integer build number from the environment (0 = unset). */
 function readBuildNumber(name: string): number {
   const raw = Number(process.env[name]);
@@ -21,6 +29,7 @@ function readBuildNumber(name: string): number {
 export async function appConfigHandler(_req: Request, res: Response): Promise<void> {
   res.set('Cache-Control', 'public, max-age=300');
   res.json({
+    supportEmail: supportEmail(),
     minVersionCode: readBuildNumber('APP_MIN_VERSION_CODE'),
     latestVersionCode: readBuildNumber('APP_LATEST_VERSION_CODE'),
     storeUrls: {

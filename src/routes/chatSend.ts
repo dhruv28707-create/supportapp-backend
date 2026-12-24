@@ -30,16 +30,7 @@ import { db } from '../config/firebaseAdmin';
 import { AuthenticatedRequest } from '../middleware/authMiddleware';
 import { extractClientIp } from '../utils/request';
 import { logAppEvent, writeAppLog } from '../services/logService';
-import {
-  verifyAppCheckToken,
-  isAppCheckEnforced,
-  AppCheckResult,
-} from '../services/appCheckService';
-import {
-  enforceChatIpThrottle,
-  getChatIpRateLimitMax,
-  getChatIpRateLimitWindowMs,
-} from '../services/chatClientThrottle';
+import { enforceChatIpThrottle } from '../services/chatClientThrottle';
 
 // Abuse backstop on top of the plan quota: a stolen ID token or a scripted
 // client cannot hammer the AI providers. Fail-open like the payment limiters.
@@ -747,15 +738,10 @@ async function handleChatSend(
     return;
   }
 
-  // --- Attestation + throttles (independent, so run in parallel) ---
+  // --- Throttles (independent, so run in parallel) ---
   // They run after persona gating so a 403 never burns rate-limit budget.
-  const appCheckEnabled = isAppCheckEnforced();
   const throttleIp = extractClientIp(req);
-  const [appCheckResult, ipThrottleResult, abuseLimitResult] = await Promise.all([
-    (async (): Promise<AppCheckResult | 'skipped'> =>
-      appCheckEnabled ? verifyAppCheckToken(req) : 'skipped')().catch(
-      (error: unknown) => ({ __error: error }) as unknown as AppCheckResult
-    ),
+  const [ipThrottleResult, abuseLimitResult] = await Promise.all([
     (async (): Promise<unknown> => {
       if (!throttleIp) return 'ok';
       try {
@@ -775,28 +761,6 @@ async function handleChatSend(
     })(),
   ]);
   const tChecks = Date.now();
-
-  // --- Device attestation (opt-in) ---
-  if (appCheckEnabled) {
-    if (
-      appCheckResult !== null &&
-      typeof appCheckResult === 'object' &&
-      '__error' in (appCheckResult as Record<string, unknown>)
-    ) {
-      console.error(
-        '[chat] App Check verify failed (allowing request):',
-        (appCheckResult as { __error: unknown }).__error
-      );
-    } else if (appCheckResult === 'invalid') {
-      console.warn(`[chat uid=${uid.slice(0, 8)}] App Check token invalid — rejecting`);
-      sendJson(res, 401, { error: 'App Check verification failed', code: 'app_check_invalid' });
-      return;
-    } else if (appCheckResult === 'missing') {
-      console.warn(
-        `[chat uid=${uid.slice(0, 8)}] App Check enabled but no token; applying IP throttle (${getChatIpRateLimitMax()}/${getChatIpRateLimitWindowMs() / 60000}min)`
-      );
-    }
-  }
 
   // --- Per-IP throttle (caps farming across fresh accounts) ---
   if (ipThrottleResult instanceof RateLimitExceededError) {
