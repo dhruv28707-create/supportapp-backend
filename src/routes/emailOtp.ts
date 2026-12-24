@@ -1,12 +1,11 @@
-import { createHmac, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import nodemailer from 'nodemailer';
 import { NextFunction, Response } from 'express';
-import { db } from '../config/firebaseAdmin';
+import { auth, db } from '../config/firebaseAdmin';
 import type { AuthenticatedRequest } from '../middleware/authMiddleware';
-import { extractClientIp } from '../utils/request';
+import { budget, digest, hour, loginIp, minute, retryAt, tooMany } from '../services/authLimits';
 
 type Identity = NonNullable<AuthenticatedRequest['user']>;
-const minute = 60_000;
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 function generateCode(): string {
@@ -48,10 +47,6 @@ export async function requireEmailSession(req: AuthenticatedRequest, res: Respon
   } catch {
     res.status(503).json({ error: 'Cannot confirm sign-in. Please retry.' });
   }
-}
-
-function digest(...parts: string[]) {
-  return createHmac('sha256', process.env.OTP_SECRET!).update(JSON.stringify(parts)).digest('hex');
 }
 
 function mailSettings() {
@@ -117,11 +112,8 @@ export async function otpHandler(req: AuthenticatedRequest, res: Response) {
     const answer = typeof req.body.code === 'string' ? req.body.code.trim().toUpperCase() : '';
     const code = generateCode();
     const nonce = randomUUID();
-    const ip = extractClientIp(req);
-    const limits = [
-      { key: digest('email', email.toLowerCase()), max: 5 },
-      ...(ip ? [{ key: digest('ip', ip), max: 60 }] : []),
-    ].map(item => ({ ...item, ref: db.collection('otpLimits').doc(item.key) }));
+    const ip = loginIp(req);
+    const failures = budget(digest('failed-codes', user.uid), 10, 10 * minute);
 
     const result = await db.runTransaction(async tx => {
       const data = (await tx.get(ref)).data();
@@ -129,25 +121,47 @@ export async function otpHandler(req: AuthenticatedRequest, res: Response) {
       const now = Date.now();
       if (same && data?.verified === true) return 'verified';
       const active = same && data && data.expires > now && data.remaining > 0;
-      if (action === 'verify') {
-        if (!active || !data) return 'expired';
+      if (action === 'start' && active) return 'pending';
+      if (action === 'verify' && (!active || !data)) return 'expired';
+      const failed = (await tx.get(failures.ref)).data() || {};
+      const failureCount = failed.until > now ? failed.count : 0;
+      if (failureCount >= failures.max) return retryAt(failed.until, now);
+      if (action === 'verify' && data) {
         const supplied = digest(ref.path, data.nonce, answer);
         if (!/^[A-Z0-9]{6}$/.test(answer) || !timingSafeEqual(Buffer.from(data.hash), Buffer.from(supplied))) {
+          const until = failureCount ? failed.until : now + failures.windowMs;
+          tx.set(failures.ref, { count: failureCount + 1, until, deleteAfter: new Date(until) });
           tx.set(ref, { ...data, remaining: data.remaining - 1 });
+          if (failureCount + 1 >= failures.max) return retryAt(until, now);
           return data.remaining === 1 ? 'expired' : 'incorrect';
         }
         // Replace the challenge atomically, removing the digest and nonce.
+        if (failureCount) tx.delete(failures.ref);
         tx.set(ref, { email, provider, verified: true });
         return 'verified';
       }
-      if (action === 'start' && active) return 'pending';
       mailSettings(); // Validate before charging the send limits.
+      const limits = [budget(digest('email', email.toLowerCase()), 5)];
+      if (ip) {
+        limits.push(budget(digest('ip', ip), 60));
+        if (!same) {
+          // Do not rely on the app to report whether this is a new account.
+          const record = await auth.getUser(user.uid);
+          const recent = Date.parse(record.metadata.creationTime) > now - hour;
+          limits.push(recent
+            ? budget(digest('registration', ip), 20)
+            : budget(digest('login', ip), 30, 10 * minute));
+        }
+      }
       const counters = await Promise.all(limits.map(item => tx.get(item.ref)));
       const counts = counters.map(item => item.data() || {});
-      if (counts[0].last > now - minute) return 'limited';
-      if (counts.some((c, i) => c.until > now && c.count >= limits[i].max)) return 'limited';
+      let retry = (counts[0].last || 0) + minute;
       counts.forEach((c, i) => {
-        const until = c.until > now ? c.until : now + 60 * minute;
+        if (c.until > now && c.count >= limits[i].max) retry = Math.max(retry, c.until);
+      });
+      if (retry > now) return retryAt(retry, now);
+      counts.forEach((c, i) => {
+        const until = c.until > now ? c.until : now + limits[i].windowMs;
         tx.set(limits[i].ref, { last: now, until, count: c.until > now ? c.count + 1 : 1,
           deleteAfter: new Date(until) });
       });
@@ -167,8 +181,8 @@ export async function otpHandler(req: AuthenticatedRequest, res: Response) {
         throw new Error('Delivery failed');
       }
     }
-    if (result === 'limited') {
-      res.status(429).json({ error: 'Wait a minute before requesting another code. Maximum five emails per hour.' });
+    if (typeof result === 'object') {
+      tooMany(res, result.retryAfterSeconds);
     } else if (result === 'expired' || result === 'incorrect') {
       res.status(400).json({ error: result === 'expired' ? 'Code expired or attempts used. Request another code.' : 'Incorrect code. Try again.' });
     } else {

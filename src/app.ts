@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
+import { authAttemptHandler } from './services/authLimits';
 import { otpHandler, requireEmailSession } from './routes/emailOtp';
 import { checkApp } from './services/appCheckService';
 import { authMiddleware as identify } from './middleware/authMiddleware';
@@ -140,6 +141,7 @@ export function createApp(): express.Express {
   // Public: min/latest app build numbers for the in-app update popup.
   app.get('/api/app-config', appConfigHandler);
 
+  app.post('/api/auth/attempt', checkApp(false), authAttemptHandler);
   app.post('/api/auth/otp', identify, checkApp(true), otpHandler);
   const authMiddleware = [identify, checkApp(false), requireEmailSession];
 

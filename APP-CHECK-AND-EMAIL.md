@@ -69,6 +69,20 @@ Firebase Auth creates or authenticates the underlying identity first. The extra 
 
 The code consists of six uppercase letters and digits with at least one of each. Lowercase entry works. Codes expire after ten minutes with five attempts. Resend replaces the previous code for that login. The server permits one email per minute and five per hour per address, plus an IP limit of 60 per hour. Provider acceptance does not guarantee inbox delivery. No plaintext codes are stored in Firestore.
 
+## Authentication throttling
+
+The updated app requests permission from POST /api/auth/attempt before sending credentials directly to Firebase. Firestore otpLimits stores counters under keyed hashes with no raw email, password, IP or Google credential. Enable TTL on deleteAfter for cleanup. Counters expire logically even without TTL.
+
+| Action | Same email and IP | Across the IP, including Google |
+| --- | --- | --- |
+| Login | 5 per 10 minutes | 30 per 10 minutes |
+| Register | 3 per hour | 20 per hour |
+| Password reset | 3 per hour | 10 per hour |
+
+All attempts count, including successful ones. A 429 response includes Retry-After in seconds. Counters are independent per action. Clients can skip this preliminary call by contacting Firebase directly, so Firebase's own authentication limits still apply. SafeSpace never receives passwords. Keep security/emailOtp.mode set to required so direct Firebase sign-in alone cannot access protected data.
+
+The OTP endpoint independently restricts new sessions at code issuance. Per IP, allow 20 for accounts created within the past hour per hour and 30 for older accounts per 10 minutes. Existing verified sessions and resumed active codes do not consume a new issuance slot. A user has five guesses per challenge and ten wrong guesses across challenges per 10-minute window. Successful verification clears the user's failed-code count.
+
 ## Changed files
 
 ### Frontend
