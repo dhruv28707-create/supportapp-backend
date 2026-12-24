@@ -16,13 +16,11 @@ function generateCode(): string {
   }
 }
 
-// One server-controlled rollout switch shared with the Firestore rules.
-async function policy() {
+// Only an explicit preview permits older clients to call protected APIs.
+// The OTP endpoint itself must always challenge unverified sessions.
+async function allowLegacyClients(): Promise<boolean> {
   const config = await db.collection('security').doc('emailOtp').get();
-  if (!config.exists) return 'off';
-  const mode = config.data()?.mode;
-  if (!['off', 'preview', 'required'].includes(mode)) throw new Error('Invalid OTP configuration');
-  return mode;
+  return config.data()?.mode === 'preview';
 }
 
 function session(user: Identity) {
@@ -38,7 +36,7 @@ function matches(user: Identity, data?: FirebaseFirestore.DocumentData) {
 
 export async function requireEmailSession(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
-    if (await policy() === 'required') {
+    if (!(await allowLegacyClients())) {
       const user = req.user!;
       const data = (await session(user).get()).data();
       if (!matches(user, data) || data?.verified !== true) {
@@ -111,10 +109,6 @@ export async function otpHandler(req: AuthenticatedRequest, res: Response) {
       res.status(400).json({ error: 'Invalid action.' });
       return;
     }
-    if (await policy() === 'off') {
-      res.json({ verified: true });
-      return;
-    }
     const ref = session(user);
     const { email, provider } = user;
     if ((process.env.OTP_SECRET?.length ?? 0) < 32) {
@@ -164,7 +158,9 @@ export async function otpHandler(req: AuthenticatedRequest, res: Response) {
     if (result === 'send') {
       try {
         await deliver(email, code);
+        console.log('[otp] provider accepted email');
       } catch {
+        console.warn('[otp] email delivery failed');
         await db.runTransaction(async tx => {
           if ((await tx.get(ref)).data()?.nonce === nonce) tx.delete(ref);
         });
@@ -176,6 +172,8 @@ export async function otpHandler(req: AuthenticatedRequest, res: Response) {
     } else if (result === 'expired' || result === 'incorrect') {
       res.status(400).json({ error: result === 'expired' ? 'Code expired or attempts used. Request another code.' : 'Incorrect code. Try again.' });
     } else {
+      if (result === 'verified') console.log('[otp] verified session');
+      if (result === 'pending') console.log('[otp] existing challenge');
       res.json({ verified: result === 'verified' });
     }
   } catch {

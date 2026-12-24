@@ -32,6 +32,10 @@ async function check() {
   const other = user('bob');
   const profile = doc(owner, 'users/alice');
   const conversation = doc(profile, 'conversations/test');
+  const policy = server.doc('security/emailOtp');
+  await policy.delete();
+  await denied(setDoc(profile, { tier: 'free' }));
+  await policy.set({ mode: 'preview' });
   await denied(setDoc(profile, { tier: 'free', developer: true }));
   await setDoc(profile, { firstName: 'Alice', tier: 'free', emergencyContact: null });
   await updateDoc(profile, { firstName: 'A' });
@@ -49,9 +53,11 @@ async function check() {
   assert.equal((await getDoc(message)).data().text, 'fixture');
   await denied(getDoc(doc(other, message.path)));
   await denied(setDoc(doc(owner, 'subscriptions/alice'), { plan: 'ultimate' }));
-  const policy = server.doc('security/emailOtp');
-  await policy.set({ mode: 'preview' });
   await getDoc(profile);
+  await policy.delete();
+  await denied(getDoc(message));
+  await policy.set({ mode: 'off' });
+  await denied(getDoc(profile));
   await policy.set({ mode: 'required' });
   await denied(getDoc(profile));
   await denied(getDoc(message));
@@ -62,6 +68,8 @@ async function check() {
   await server.doc('users/alice/otpSessions/123').set(approval);
   assert.equal((await getDoc(message)).data().text, 'fixture');
   await denied(getDoc(doc(other, message.path)));
+  await policy.delete();
+  await getDoc(profile);
   console.log('Local OTP, profile, eligibility, chat and subscription rule checks passed.');
 }
 check().then(() => process.exit(0), error => { console.error(error); process.exit(1); });

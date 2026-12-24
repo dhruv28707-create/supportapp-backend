@@ -141,6 +141,7 @@ export function authHeader(): Record<string, string> {
 
 export function resetAll(): void {
   mockDb.reset();
+  mockDb.set('security/emailOtp', { mode: 'preview' }, false);
   mockFetch.mockReset();
   mockAuth.verifyIdToken.mockReset();
   mockAuth.revokeRefreshTokens.mockReset();

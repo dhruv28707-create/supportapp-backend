@@ -1,6 +1,6 @@
 # SafeSpace sign-in rollout
 
-Deploy the server and Firestore rules before distributing the new app. Start with a staging project or isolated test accounts. No codes are sent until the email switch is enabled. No app update can add a code screen to phones still running the previous version.
+Deploy the server and Firestore rules before distributing the new app. Start with a staging project or isolated test accounts. Configure email before deployment. Updated clients always require a code for an unverified sign-in. No app update can add a code screen to phones still running the previous version.
 
 ## 1. Register the app
 
@@ -51,7 +51,7 @@ firebase use
 firebase deploy --only firestore:rules --project emotional-support-app-6cb9b
 ```
 
-3. In Firestore Database → Data, create collection `security`, document ID `emailOtp`, field `mode` of type **string**. Use exactly `preview` to start testing. The mobile client cannot write this document. Missing document or `off` disables the email gate. An invalid mode blocks access. Preview prompts everyone running the new app, including existing signed-in users, but legacy clients can skip the gate. Preview is for transition only.
+3. In Firestore Database → Data, create collection `security`, document ID `emailOtp`, field `mode` of type **string**. Use exactly `preview` to start testing. The mobile client cannot write this document. Only `preview` permits legacy requests. A missing document, `off` or an unrecognized value requires a verified session. Preview prompts everyone running the new app, including existing signed-in users, but legacy clients can skip the gate. Preview is for transition only.
 4. Optional cleanup in Google Cloud Firestore → Time-to-live. Add policies for collection groups `otpLimits` and `otpSessions`, field `deleteAfter`. Expiration is checked by the server independently of deletion. Verified records have no TTL and remain until account deletion. Budget for Firestore reads, writes, storage and TTL deletes.
 5. Test new and existing password accounts, Google registration and login, Google-only admin, restored sessions, cancellation, interrupted registration, wrong and expired codes, resend, login from a second device, chat, purchases and sign-out. Confirm real email arrives and legitimate App Check requests pass. Verify that the old app still works during preview. Test notification broadcasts only with an isolated audience.
 6. With the verifier role in place, set `APP_CHECK_CONSUME=true`, redeploy and retest. Only the OTP endpoint uses limited-use tokens. Other signed-in routes use ordinary App Check tokens. Missing tokens remain allowed until strict enforcement. Invalid tokens are rejected when checks are enabled.
@@ -61,7 +61,7 @@ firebase deploy --only firestore:rules --project emotional-support-app-6cb9b
 1. Publish an updated build with a higher store version code. The local test APK still has Android version code 2. Allow time for adoption, monitor missing and rejected tokens and provide an update path for users of older versions.
 2. Once users can update, set Firestore `security/emailOtp.mode` to `required`. This immediately protects signed-in application APIs and direct Firestore access. Previously unverified sessions must reopen the updated app and verify. No password reset is required.
 3. After verifying legitimate devices, set `APP_CHECK_REQUIRED=true` and redeploy. Verify again. Separately enable App Check for Firestore in Firebase Console only after reviewing its metrics for all supported clients. Consider Firebase Authentication enforcement separately after testing every sign-in and recovery flow. Backend flags alone do not turn on Firebase product enforcement.
-4. If legitimate users are blocked, check provider metrics and error codes. Revert the affected switch only. Set email mode to `preview` for legacy compatibility or `off` during an email outage. For attestation issues set `APP_CHECK_REQUIRED=false`, disable consumption if necessary and redeploy. To suspend backend checks fully also set `ENABLE_APP_CHECK=false`. Roll back Firebase product enforcement separately. These changes reduce protection.
+4. If legitimate users are blocked, check provider metrics and error codes. Revert the affected switch only. Set email mode to `preview` for legacy compatibility. During email outages restore delivery and retry. Never mark a session verified manually. For attestation issues set `APP_CHECK_REQUIRED=false`, disable consumption if necessary and redeploy. To suspend backend checks fully also set `ENABLE_APP_CHECK=false`. Roll back Firebase product enforcement separately. These changes reduce protection.
 
 ## Scope
 

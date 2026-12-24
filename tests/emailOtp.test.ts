@@ -72,16 +72,23 @@ describe('email gate', () => {
     expect((await otp()).status).toBe(503);
     expect((await age()).status).toBe(403);
   });
-  it('allows legacy requests during preview and sends nothing when off', async () => {
-    await mode('off');
-    expect((await otp()).body.verified).toBe(true);
-    expect(mockFetch).not.toHaveBeenCalled();
+  it.each(['missing', 'off', 'typo'])('requires a code with %s configuration', async status => {
+    if (status === 'missing') mockDb.delete('security/emailOtp');
+    else await mode(status);
+    expect((await age()).status).toBe(403);
+    expect((await otp()).body).toEqual({ verified: false });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect((await age()).status).toBe(403);
+    expect((await otp('verify', currentCode())).body.verified).toBe(true);
+    expect((await age()).status).toBe(200);
+  });
+  it('allows legacy requests only in preview and still sends a code', async () => {
     await mode('preview');
     expect((await age()).status).toBe(200);
     expect((await otp()).body.verified).toBe(false);
   });
   it('checks attestation across routes and consumes only on OTP', async () => {
-    await mode('off');
+    await mode('preview');
     vi.stubEnv('ENABLE_APP_CHECK', 'true');
     expect((await age()).status).toBe(200);
     vi.stubEnv('APP_CHECK_REQUIRED', 'true');

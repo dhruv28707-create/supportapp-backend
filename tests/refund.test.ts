@@ -147,6 +147,7 @@ describe('refund endpoint', () => {
     expect(mockDb.get('refundGuards/uid_u1')).toBeUndefined();
 
     mockDb.reset();
+    mockDb.set('security/emailOtp', { mode: 'preview' }, false);
     await mockDb.collection('accountEligibility').doc('u1').set({ adult: true });
     const amount2 = await buy(['Mentor'], 'order_2', 'pay_2');
     backdate('order_2', 20 * HOUR);
