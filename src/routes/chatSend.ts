@@ -17,6 +17,7 @@ import {
 } from '../constants';
 import { buildSystemPrompt, chatLanguage, RELIGION_KEYS } from '../services/promptService';
 import { factualReply, indiaNow } from '../services/chatFacts';
+import { ChatTurn, validTurn } from '../services/chatTurn';
 import { SAFETY_LOOKBACK_MESSAGES, detectSafetyRisks } from '../services/safetyService';
 import {
   consumeMessage,
@@ -545,23 +546,32 @@ export async function chatSendHandler(req: Request, res: Response): Promise<void
     if (!res.writableEnded) clientGone.abort();
   };
   res.on('close', onResponseClose);
+  const session: { turn?: ChatTurn } = {};
   try {
-    await handleChatSend(req as AuthenticatedRequest, res, clientGone.signal);
+    await handleChatSend(req as AuthenticatedRequest, res, clientGone.signal, session);
+  } catch {
+    console.error('[chat] Unable to complete request');
+    if (!res.headersSent) sendJson(res, 503, { error: 'Unable to complete chat request' });
+    else if (!res.writableEnded && !res.destroyed) res.end('data: {"error":"Chat interrupted"}\n\n');
   } finally {
     res.removeListener('close', onResponseClose);
+    await session.turn?.release().catch(() => console.warn('[chat] Turn release deferred to expiry'));
   }
 }
 
 async function handleChatSend(
   req: AuthenticatedRequest,
   res: Response,
-  clientGoneSignal: AbortSignal
+  clientGoneSignal: AbortSignal,
+  session: { turn?: ChatTurn }
 ): Promise<void> {
   // uid is always taken from the verified Firebase token — never from the body/query.
   const uid = req.user!.uid;
   const isDeveloper = req.user!.developer === true;
   const body = (req.body || {}) as {
     message?: unknown;
+    turnId?: string;
+    threadId?: string;
     messages?: unknown;
     personality?: unknown;
     religionSubType?: unknown;
@@ -672,6 +682,10 @@ async function handleChatSend(
   // Stranger is anonymous and topic-only: faith overlays are dropped so a
   // client can't smuggle them in.
   const isStranger = isStrangerPersonality(personality);
+  if (body.turnId !== undefined && !validTurn(body.turnId, body.threadId, isStranger)) {
+    sendJson(res, 400, { error: 'Invalid chat turn' });
+    return;
+  }
   if (isStranger) {
     religionSubType = undefined;
   }
@@ -717,30 +731,6 @@ async function handleChatSend(
   if (!targets.length) {
     console.error(`[chat uid=${uid}] Missing OPENROUTER_API_KEY and GROQ_API_KEY env vars`);
     sendJson(res, 503, { error: 'AI service unavailable', code: 'ai_key_missing' });
-    return;
-  }
-
-  // --- Quota gate (before spending AI money) ---
-  const quotaConfig = PLAN_CONFIG[planState.plan];
-  if (!planState.unlimited && planState.messageCount >= quotaConfig.limit) {
-    await writeAppLog({
-      event: 'chat_quota_exhausted',
-      level: 'warn',
-      route: '/api/chat',
-      uid,
-      status: 429,
-      detail: { plan: planState.plan, personality, messagesUsed: planState.messageCount },
-    });
-    sendJson(res, 429, {
-      limitReached: true,
-      code: 'quota_exhausted',
-      nextRefreshAt:
-        getNextRefreshAt(planState.plan, planState) ?? Date.now() + quotaConfig.refreshMs,
-      showRefillTimer: true,
-      messagesUsed: Math.max(0, planState.messageCount),
-      messagesTotal: quotaConfig.limit,
-      quotaPercent: getQuotaUsageFraction(planState.messageCount, quotaConfig.limit),
-    });
     return;
   }
 
@@ -801,6 +791,47 @@ async function handleChatSend(
     ? [{ role: 'user' as const, content: trimmed }]
     : buildConversationHistory(body.messages, trimmed);
 
+  const quotaConfig = PLAN_CONFIG[planState.plan];
+  const atLimit = !planState.unlimited && planState.messageCount >= quotaConfig.limit;
+  const turn = body.turnId
+    ? new ChatTurn(uid, body.turnId, body.threadId, personality, religionSubType, conversationHistory)
+    : undefined;
+  let resumed = false;
+  if (turn) {
+    session.turn = turn;
+    const claim = await turn.claim(atLimit);
+    resumed = claim.code === 'claimed';
+    if (claim.code === 'replay') {
+      sendJson(res, 200, { reply: claim.reply, personality, historySaved: true });
+      return;
+    }
+    if (claim.code !== 'claimed' && claim.code !== 'limit') {
+      sendJson(res, 409, { code: claim.code, error: 'Chat turn unavailable' });
+      return;
+    }
+  }
+  if (atLimit && !resumed) {
+    await writeAppLog({
+      event: 'chat_quota_exhausted',
+      level: 'warn',
+      route: '/api/chat',
+      uid,
+      status: 429,
+      detail: { plan: planState.plan, personality, messagesUsed: planState.messageCount },
+    });
+    sendJson(res, 429, {
+      limitReached: true,
+      code: 'quota_exhausted',
+      nextRefreshAt:
+        getNextRefreshAt(planState.plan, planState) ?? Date.now() + quotaConfig.refreshMs,
+      showRefillTimer: true,
+      messagesUsed: Math.max(0, planState.messageCount),
+      messagesTotal: quotaConfig.limit,
+      quotaPercent: getQuotaUsageFraction(planState.messageCount, quotaConfig.limit),
+    });
+    return;
+  }
+
   // Safety check on this message AND the person's recent earlier ones: a
   // follow-up like "was it good?" carries no alarming word of its own, but it
   // answers "I killed someone", so the risk stays active for several turns.
@@ -833,6 +864,7 @@ async function handleChatSend(
   // --- Streaming fast path (?stream=1 or SSE accept) ---
   if (wantsStream(req)) {
     await handleStreamedChat(res, {
+      turn,
       directReply,
       uid,
       personality,
@@ -907,7 +939,9 @@ async function handleChatSend(
     },
   });
 
+  if (turn) await consumeMessage(uid, isDeveloper, turn, reply);
   sendJson(res, 200, {
+    ...(turn && !isStranger ? { historySaved: true } : {}),
     reply,
     personality,
     religionSubType: religionSubType ?? null,
@@ -918,6 +952,7 @@ async function handleChatSend(
     choices: [{ message: { role: 'assistant' as const, content: reply } }],
   });
 
+  if (turn) return;
   // Quota is persisted after the reply is flushed (TTFB unaffected) but
   // awaited — otherwise serverless freeze can drop the increment. The
   // pre-AI gate above is the instant 429; this is pure accounting.
@@ -933,6 +968,7 @@ async function handleChatSend(
 }
 
 interface StreamContext {
+  turn?: ChatTurn;
   directReply: string | undefined;
   uid: string;
   personality: PersonalityType;
@@ -993,7 +1029,13 @@ async function handleStreamedChat(res: Response, ctx: StreamContext): Promise<vo
   };
   let firstTokenAt = 0;
   try {
-    const result = await generateReply(targets, messages, clientGoneSignal, ctx.directReply, token => {
+    // Once a keyed stream starts, complete it so a reconnect can recover the
+    // same answer even when the original transport vanished mid-sentence.
+    const generation = new AbortController();
+    const stopBeforeFirstToken = () => { if (!fullReply) generation.abort(); };
+    const signal = ctx.turn ? generation.signal : clientGoneSignal;
+    if (ctx.turn) clientGoneSignal.addEventListener('abort', stopBeforeFirstToken, { once: true });
+    const result = await generateReply(targets, messages, signal, ctx.directReply, token => {
       const first = !fullReply;
       if (first) firstTokenAt = Date.now();
       fullReply += token;
@@ -1002,15 +1044,16 @@ async function handleStreamedChat(res: Response, ctx: StreamContext): Promise<vo
       if (first || remaining <= 0) flushText();
       else if (!flushTimer) flushTimer = setTimeout(flushText, remaining);
     });
+    clientGoneSignal.removeEventListener('abort', stopBeforeFirstToken);
     flushText();
 
     if (clientGoneSignal.aborted) {
       // Tokens were already streamed (provider billed, user saw value), so
       // the quota still counts — otherwise aborts after the first token
       // would farm free previews.
-      if (fullReply) {
+      if (fullReply && (!ctx.turn || result)) {
         try {
-          await consumeMessage(uid, isDeveloper);
+          await consumeMessage(uid, isDeveloper, ctx.turn, result?.reply);
         } catch (error: unknown) {
           if (!(error instanceof LimitReachedError)) {
             console.error(`[chat uid=${uid}] Message quota consume failed:`, error);
@@ -1069,8 +1112,13 @@ async function handleStreamedChat(res: Response, ctx: StreamContext): Promise<vo
     // drop the write. Tokens already streamed, so this only delays `done`
     // by one Firestore write.
     try {
-      await consumeMessage(uid, isDeveloper);
+      await consumeMessage(uid, isDeveloper, ctx.turn, fullReply);
     } catch (error: unknown) {
+      if (ctx.turn) {
+        sendEvent({ error: 'Unable to complete chat request' });
+        endStream();
+        return;
+      }
       if (error instanceof LimitReachedError) {
         console.warn(`[chat uid=${uid}] Quota filled during generation (stream already sent)`);
       } else {
@@ -1080,6 +1128,7 @@ async function handleStreamedChat(res: Response, ctx: StreamContext): Promise<vo
 
     sendEvent({
       done: true,
+      ...(ctx.turn && !isStranger ? { historySaved: true } : {}),
       reply: fullReply,
       personality,
       religionSubType: religionSubType ?? null,

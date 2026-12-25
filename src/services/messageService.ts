@@ -1,4 +1,5 @@
 import { db } from '../config/firebaseAdmin';
+import type { ChatTurn } from './chatTurn';
 import {
   PLAN_CONFIG,
   PlanType,
@@ -388,20 +389,30 @@ export async function getPlanState(
  */
 export async function consumeMessage(
   uid: string,
-  developer = false
+  developer = false,
+  turn?: ChatTurn,
+  reply?: string
 ): Promise<{ success: true }> {
-  if (developer) return { success: true };
+  if (developer && !turn) return { success: true };
 
   const now = Date.now();
   const subRef = db.collection(SUBSCRIPTIONS_COLLECTION).doc(uid);
 
   const blocked = await db.runTransaction(
     async (tx): Promise<{ nextRefreshAt: number; plan: PlanType } | null> => {
+      const receipt = await turn?.read(tx);
+      if (developer || receipt?.charged) {
+        turn?.write(tx, reply, Boolean(receipt?.complete && reply));
+        return null;
+      }
       const rawState = await resolveSubscriptionState((reference) => tx.get(reference), uid, now);
       const expired = applyExpiry(rawState, now);
       // Premium state arrived mid-flight (grant or developer flag racing this
       // consume): never write a counter for it.
-      if (expired.isDeveloper || expired.unlimited) return null;
+      if (expired.isDeveloper || expired.unlimited) {
+        turn?.write(tx, reply, false);
+        return null;
+      }
 
       const downgraded = expired.plan !== rawState.plan || expired.expiresAt !== rawState.expiresAt;
       const { state, changed } = rollQuota(expired, now);
@@ -441,11 +452,13 @@ export async function consumeMessage(
         fields.trialEndsAt = null;
       }
       tx.set(subRef, fields, { merge: true });
+      turn?.write(tx, reply, false);
       return null;
     }
   );
 
   if (blocked) throw new LimitReachedError(blocked.nextRefreshAt, blocked.plan);
+  turn?.committed();
   return { success: true };
 }
 
