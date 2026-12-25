@@ -16,6 +16,7 @@ import {
   getQuotaUsageFraction,
 } from '../constants';
 import { buildSystemPrompt, chatLanguage, RELIGION_KEYS } from '../services/promptService';
+import { factualReply, indiaNow } from '../services/chatFacts';
 import { SAFETY_LOOKBACK_MESSAGES, detectSafetyRisks } from '../services/safetyService';
 import {
   consumeMessage,
@@ -351,12 +352,17 @@ async function callModel(
 
 // A new model may take over only before any visible output. Never splice
 // two answers together or send a healthy request to multiple providers.
-async function tryModels(
+async function generateReply(
   targets: ModelTarget[],
   messages: { role: string; content: string }[],
   signal: AbortSignal,
+  directReply: string | undefined,
   onToken?: (token: string) => void
-): Promise<{ target: ModelTarget; reply: string } | null> {
+): Promise<{ target: Pick<ModelTarget, 'name' | 'model'>; reply: string } | null> {
+  if (directReply && !signal.aborted) {
+    onToken?.(directReply);
+    return { target: { name: 'server', model: 'chat-facts' }, reply: directReply };
+  }
   for (const target of targets) {
     if (signal.aborted) break;
     let started = false;
@@ -799,13 +805,8 @@ async function handleChatSend(
   // follow-up like "was it good?" carries no alarming word of its own, but it
   // answers "I killed someone", so the risk stays active for several turns.
   // The message text is never logged, only the category.
-  const safetyRisks = detectSafetyRisks(
-    trimmed,
-    conversationHistory
-      .filter((entry) => entry.role === 'user')
-      .slice(-SAFETY_LOOKBACK_MESSAGES)
-      .map((entry) => entry.content)
-  );
+  const userTurns = conversationHistory.filter(entry => entry.role === 'user').map(entry => entry.content);
+  const safetyRisks = detectSafetyRisks(trimmed, userTurns.slice(-SAFETY_LOOKBACK_MESSAGES));
   if (safetyRisks.length > 0) {
     logAppEvent({
       event: 'safety_flag',
@@ -817,7 +818,9 @@ async function handleChatSend(
   }
 
   const language = chatLanguage(trimmed);
-  const systemPrompt = buildSystemPrompt(personality, religionSubType, safetyRisks, trimmed, language);
+  const now = indiaNow(new Date());
+  const directReply = safetyRisks.length ? undefined : factualReply(userTurns, now);
+  const systemPrompt = buildSystemPrompt(personality, religionSubType, safetyRisks, trimmed, language, now);
   // Keep the mixed-language phrasing consistent across all three models.
   if (language && !safetyRisks.length) {
     for (const target of targets) target.extraBody = { ...target.extraBody, temperature: 0.35 };
@@ -830,6 +833,7 @@ async function handleChatSend(
   // --- Streaming fast path (?stream=1 or SSE accept) ---
   if (wantsStream(req)) {
     await handleStreamedChat(res, {
+      directReply,
       uid,
       personality,
       religionSubType,
@@ -845,7 +849,7 @@ async function handleChatSend(
     return;
   }
 
-  const result = await tryModels(targets, messages, clientGoneSignal);
+  const result = await generateReply(targets, messages, clientGoneSignal, directReply);
   const usedTarget = result?.target;
   const reply = result?.reply;
 
@@ -929,6 +933,7 @@ async function handleChatSend(
 }
 
 interface StreamContext {
+  directReply: string | undefined;
   uid: string;
   personality: PersonalityType;
   religionSubType: string | undefined;
@@ -988,7 +993,7 @@ async function handleStreamedChat(res: Response, ctx: StreamContext): Promise<vo
   };
   let firstTokenAt = 0;
   try {
-    const result = await tryModels(targets, messages, clientGoneSignal, token => {
+    const result = await generateReply(targets, messages, clientGoneSignal, ctx.directReply, token => {
       const first = !fullReply;
       if (first) firstTokenAt = Date.now();
       fullReply += token;

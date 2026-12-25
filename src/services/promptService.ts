@@ -1,5 +1,6 @@
 import { PERSONALITIES, RELIGION_ALIASES } from '../constants';
 import { SAFETY_BASELINE, SafetyRisk, buildSafetyNotice } from './safetyService';
+import { indiaNow } from './chatFacts';
 
 type Personality = (typeof PERSONALITIES)[number];
 
@@ -77,13 +78,16 @@ export function buildSystemPrompt(
   religionSubType?: string,
   safetyRisks: SafetyRisk[] = [],
   latestMessage = '',
-  language = chatLanguage(latestMessage)
+  language = chatLanguage(latestMessage),
+  now = indiaNow(new Date())
 ): string {
   const normalizedPersonality = PERSONALITIES.includes(personality as Personality)
     ? (personality as Personality)
     : 'Father';
 
   let prompt = BASE_PROMPTS[normalizedPersonality];
+  prompt += '\n\nCurrent date and time in India: ' + now.date + ', ' + now.time +
+    '. Use this for today and relative dates, even if earlier replies disagree. Mention it only when relevant. Recheck disputed answers and acknowledge errors. Never guess a calculation.';
 
   prompt += `\n\n${HUMAN_RULES}`;
   prompt += `\n\n${SAFETY_BASELINE}`;

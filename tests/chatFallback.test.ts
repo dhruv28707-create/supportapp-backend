@@ -39,12 +39,35 @@ it('retries rate limits and empty answers with the same conversation, charging o
   const requests = mockFetch.mock.calls.map(([, init]) => JSON.parse(init.body));
   expect(requests[1].messages).toEqual(requests[0].messages);
   expect(requests[2].messages).toEqual(requests[0].messages);
+  expect(requests[0].messages[0].content).toMatch(/Current date and time in India: .* IST/);
   expect(requests[0].reasoning_effort).toBe('none');
   expect(requests[1].reasoning_effort).toBe('low');
   expect(requests[2].reasoning).toEqual({ enabled: false });
   expect(mockFetch.mock.calls.map(([url]) => new URL(url).hostname))
     .toEqual(['api.groq.com', 'api.groq.com', 'openrouter.ai']);
   await vi.waitFor(() => expect(mockDb.get('subscriptions/u1')?.messageCount).toBe(1));
+});
+
+it('recalculates a disputed answer in JSON and charges once', async () => {
+  const res = await request(app).post('/api/chat').set(authHeader()).send({
+    message: 'Galat', messages: [
+      { role: 'user', content: '987654×123456' },
+      { role: 'assistant', content: '121,932,733,824' },
+      { role: 'user', content: 'Ye galat jawab hai' },
+      { role: 'assistant', content: '121,932,733,824' },
+    ],
+  });
+  expect(res.body.reply).toBe('987654×123456 = 121,931,812,224');
+  expect(mockFetch).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(mockDb.get('subscriptions/u1')?.messageCount).toBe(1));
+});
+
+it('keeps recent safety concerns on the support path', async () => {
+  mockFetch.mockResolvedValue(answer());
+  await request(app).post('/api/chat').set(authHeader()).send({
+    message: '3*4', messages: [{ role: 'user', content: 'I want to kill myself' }],
+  });
+  expect(JSON.parse(mockFetch.mock.calls[0][1].body).messages[0].content).toContain('SAFETY ALERT');
 });
 
 it('streams Nemotron after two failures and charges once', async () => {

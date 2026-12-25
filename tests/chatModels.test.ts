@@ -79,6 +79,11 @@ async function stream(message: string, personality = 'Brother') {
   return { firstMs, totalMs: Math.round(performance.now() - start), text };
 }
 
+it.skipIf(live)('streams a calculated answer without asking a provider', async () => {
+  expect((await stream('987654×123456', 'Best Friend')).text).toBe('121,931,812,224');
+  expect(mockFetch).not.toHaveBeenCalled();
+});
+
 it.skipIf(live)('leaves native scripts, explicit language choices and ambiguous words alone', () => {
   for (const message of ['મને આજે કેવું લાગે છે', 'मुझे बहुत डर लग रहा है', 'I miss my friends', 'bhai', 'Mane dar lage chhe, reply in English']) {
     expect(chatLanguage(message)).toBeUndefined();
