@@ -73,6 +73,13 @@ const RELIGION_GUIDANCE: Record<string, string> = {
 
   humanity: `Answer from a humanity place — shared humanity, compassion, honesty with yourself, responsibility, connection, helping others. Draw on what actually helps people get through things: relationships, small acts of kindness, meaning found in helping someone else, taking responsibility and making amends where possible, resilience. When it fits, gently point them toward the humanity path: reconnecting with a person, doing one kind thing, getting clear on what they value, repairing what they can. No religion, no spiritual claims, no philosophy lectures — at most one idea, plainly. Humanity never replaces real help.`,
 };
+function looksLikeMath(text: string): boolean {
+  if (!/\d/.test(text)) return false;
+  if (/\b(?:calculate|solve|simplify|integrate|differentiate)\b/i.test(text)) return true;
+  return /\b(?:find the|how (?:much|many|long|far)|kitn[aei]|ketl[auio])\b/i.test(text) &&
+    /\d\D+\d|[₹%÷×=]|\b(?:km|speed|ratio|cost|area|price|distance)\b/i.test(text);
+}
+
 export function buildSystemPrompt(
   personality: string,
   religionSubType?: string,
@@ -110,6 +117,10 @@ export function buildSystemPrompt(
   }
   if (!safetyRisks.length && /\b(?:advice (?:nahi|nhi|nathi|mat)|no advice|just listen|bas (?:sun|suno|sambhal)|don['’]t want advice)\b/i.test(latestMessage)) {
     prompt += '\nThey explicitly want to be heard. Reflect the feeling, then stop. No solutions, advice, questions or new plans.';
+  }
+
+  if (!safetyRisks.length && looksLikeMath(latestMessage)) {
+    prompt += '\nOnly for a math question: identify the unknown, check units and assumptions, and verify the result by substitution or an independent calculation. Show a concise equation and answer with units. Ask for missing information, label estimates and admit uncertainty. If they are sharing feelings, prioritize listening.';
   }
 
   // Safety guidance always comes last.
