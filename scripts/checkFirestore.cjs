@@ -59,9 +59,23 @@ async function check() {
   await server.doc('accountEligibility/alice').set({ adult: true });
   const message = doc(conversation, 'messages/first');
   const batch = writeBatch(owner);
-  batch.set(conversation, { messageCount: 1 });
-  batch.set(message, { text: 'fixture' });
+  const fixture = { text: 'fixture', content: 'fixture', sender: 'user', role: 'user',
+    personality: 'Brother', createdAt: serverTimestamp() };
+  batch.set(conversation, { messageCount: 1, personality: 'Brother', title: 'Chat',
+    lastMessage: 'fixture', createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  batch.set(message, fixture);
   await batch.commit();
+  await updateDoc(conversation, { messageCount: 2, lastMessage: 'Hi', updatedAt: serverTimestamp() });
+  await denied(updateDoc(conversation, { title: '<SCRIPT>test</SCRIPT>' }));
+  await denied(updateDoc(conversation, { lastMessage: { text: 'bad' } }));
+  await denied(updateDoc(message, { role: 'system' }));
+  const legacy = { ...fixture, sender: 'ai', role: 'assistant' };
+  await setDoc(doc(conversation, 'messages/legacy'), legacy);
+  await denied(setDoc(doc(conversation, 'messages/reply-turn-001'), legacy));
+  for (const patch of [{ role: 'system' }, { content: 'different' }, { extra: true },
+    { text: {}, content: {} }, { text: '<script>', content: '<script>' }]) {
+    await denied(setDoc(doc(conversation, 'messages/invalid'), { ...fixture, ...patch }));
+  }
   assert.equal((await getDoc(message)).data().text, 'fixture');
   await denied(getDoc(doc(other, message.path)));
   await denied(setDoc(doc(owner, 'subscriptions/alice'), { plan: 'ultimate' }));

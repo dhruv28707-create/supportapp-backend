@@ -1,4 +1,5 @@
 import { NextFunction, Response, Request } from 'express';
+import { blockedChatText, checkedReply } from '../services/chatGuard';
 import {
   PersonalityType,
   PERSONALITIES,
@@ -358,30 +359,36 @@ async function generateReply(
   messages: { role: string; content: string }[],
   signal: AbortSignal,
   directReply: string | undefined,
+  check: (reply: string) => string,
   onToken?: (token: string) => void
 ): Promise<{ target: Pick<ModelTarget, 'name' | 'model'>; reply: string } | null> {
   if (directReply && !signal.aborted) {
-    onToken?.(directReply);
-    return { target: { name: 'server', model: 'chat-facts' }, reply: directReply };
+    const reply = check(directReply);
+    onToken?.(reply);
+    return { target: { name: 'server', model: 'chat-facts' }, reply };
   }
   for (const target of targets) {
     if (signal.aborted) break;
-    let started = false;
+    const chunks: string[] = [];
     const result = onToken
       ? await streamAttempt(target, messages, {
           signal,
-          onToken: text => {
-            started = true;
-            onToken(text);
-          },
+          onToken: text => chunks.push(text),
         })
       : await callModel(target, messages, signal);
     if (signal.aborted) break;
     const reply = result.ok && result.reply?.trim() ? result.reply : '';
     recordModelResult(target.name, Boolean(reply));
-    if (reply) return { target, reply };
+    if (reply) {
+      const safe = check(reply);
+      if (onToken) {
+        if (safe === reply && chunks.join('') === safe) chunks.forEach(onToken);
+        else onToken(safe);
+      }
+      return { target, reply: safe };
+    }
     console.warn('[chat] Model failed', target.model, result.status ?? 'network/timeout');
-    if (started) break;
+    if (chunks.length) break;
   }
   return null;
 }
@@ -586,7 +593,7 @@ async function handleChatSend(
     return;
   }
   let rawMessage: unknown = body.message;
-  if (typeof rawMessage !== 'string' && Array.isArray(body.messages) && body.messages.length > 0) {
+  if (rawMessage === undefined && Array.isArray(body.messages) && body.messages.length > 0) {
     const legacyMessages = body.messages as Array<{ role?: unknown; content?: unknown } | null>;
     // Legacy apps sent full alternating history — prefer the latest user turn.
     for (let i = legacyMessages.length - 1; i >= 0; i--) {
@@ -594,16 +601,6 @@ async function handleChatSend(
       if (entry && typeof entry.content === 'string' && entry.role === 'user') {
         rawMessage = entry.content;
         break;
-      }
-    }
-   // No user-role entry: fall back to the newest entry with content.
-    if (typeof rawMessage !== 'string') {
-      for (let i = legacyMessages.length - 1; i >= 0; i--) {
-        const entry = legacyMessages[i];
-        if (entry && typeof entry.content === 'string') {
-          rawMessage = entry.content;
-          break;
-        }
       }
     }
   }
@@ -791,6 +788,19 @@ async function handleChatSend(
     ? [{ role: 'user' as const, content: trimmed }]
     : buildConversationHistory(body.messages, trimmed);
 
+  // Detect urgent needs before discarding any untrusted content.
+  const userTurns = conversationHistory.filter(entry => entry.role === 'user').map(entry => entry.content);
+  const safetyRisks = detectSafetyRisks(trimmed, userTurns.slice(-SAFETY_LOOKBACK_MESSAGES));
+  const urgent = safetyRisks.length > 0;
+  const blocked = blockedChatText(trimmed);
+  if (blocked && !urgent) {
+    sendJson(res, 400, { error: 'Please rephrase your message without scripts, queries or requests for private instructions.' });
+    return;
+  }
+  const language = chatLanguage(trimmed);
+  const now = indiaNow(new Date());
+  const systemPrompt = buildSystemPrompt(personality, religionSubType, safetyRisks, trimmed, language, now);
+  const check = (reply: string) => checkedReply(reply, systemPrompt, urgent);
   const quotaConfig = PLAN_CONFIG[planState.plan];
   const atLimit = !planState.unlimited && planState.messageCount >= quotaConfig.limit;
   const turn = body.turnId
@@ -801,8 +811,8 @@ async function handleChatSend(
     session.turn = turn;
     const claim = await turn.claim(atLimit);
     resumed = claim.code === 'claimed';
-    if (claim.code === 'replay') {
-      sendJson(res, 200, { reply: claim.reply, personality, historySaved: true });
+    if (claim.code === 'replay' && typeof claim.reply === 'string') {
+      sendJson(res, 200, { reply: check(claim.reply), personality, historySaved: true });
       return;
     }
     if (claim.code !== 'claimed' && claim.code !== 'limit') {
@@ -836,8 +846,6 @@ async function handleChatSend(
   // follow-up like "was it good?" carries no alarming word of its own, but it
   // answers "I killed someone", so the risk stays active for several turns.
   // The message text is never logged, only the category.
-  const userTurns = conversationHistory.filter(entry => entry.role === 'user').map(entry => entry.content);
-  const safetyRisks = detectSafetyRisks(trimmed, userTurns.slice(-SAFETY_LOOKBACK_MESSAGES));
   if (safetyRisks.length > 0) {
     logAppEvent({
       event: 'safety_flag',
@@ -848,17 +856,16 @@ async function handleChatSend(
     });
   }
 
-  const language = chatLanguage(trimmed);
-  const now = indiaNow(new Date());
-  const directReply = safetyRisks.length ? undefined : factualReply(userTurns, now);
-  const systemPrompt = buildSystemPrompt(personality, religionSubType, safetyRisks, trimmed, language, now);
+  const safeHistory = conversationHistory.filter(entry => !blockedChatText(entry.content));
+  if (blocked) safeHistory.push({ role: 'user', content: 'I need support with an urgent safety concern.' });
+  const directReply = urgent ? undefined : factualReply(safeHistory.filter(e => e.role === 'user').map(e => e.content), now);
   // Keep the mixed-language phrasing consistent across all three models.
   if (language && !safetyRisks.length) {
     for (const target of targets) target.extraBody = { ...target.extraBody, temperature: 0.35 };
   }
   const messages = [
     { role: 'system' as const, content: systemPrompt },
-    ...conversationHistory,
+    ...safeHistory,
   ];
 
   // --- Streaming fast path (?stream=1 or SSE accept) ---
@@ -866,6 +873,7 @@ async function handleChatSend(
     await handleStreamedChat(res, {
       turn,
       directReply,
+      check,
       uid,
       personality,
       religionSubType,
@@ -881,7 +889,7 @@ async function handleChatSend(
     return;
   }
 
-  const result = await generateReply(targets, messages, clientGoneSignal, directReply);
+  const result = await generateReply(targets, messages, clientGoneSignal, directReply, check);
   const usedTarget = result?.target;
   const reply = result?.reply;
 
@@ -970,6 +978,7 @@ async function handleChatSend(
 interface StreamContext {
   turn?: ChatTurn;
   directReply: string | undefined;
+  check: (reply: string) => string;
   uid: string;
   personality: PersonalityType;
   religionSubType: string | undefined;
@@ -1035,7 +1044,7 @@ async function handleStreamedChat(res: Response, ctx: StreamContext): Promise<vo
     const stopBeforeFirstToken = () => { if (!fullReply) generation.abort(); };
     const signal = ctx.turn ? generation.signal : clientGoneSignal;
     if (ctx.turn) clientGoneSignal.addEventListener('abort', stopBeforeFirstToken, { once: true });
-    const result = await generateReply(targets, messages, signal, ctx.directReply, token => {
+    const result = await generateReply(targets, messages, signal, ctx.directReply, ctx.check, token => {
       const first = !fullReply;
       if (first) firstTokenAt = Date.now();
       fullReply += token;
