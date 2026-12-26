@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const client = createRequire(path.resolve('../supportapp/package.json'));
 const { initializeApp } = client('firebase/app');
 const { getFirestore, connectFirestoreEmulator, doc, setDoc, getDoc, updateDoc,
-  writeBatch, setLogLevel } = client('firebase/firestore');
+  writeBatch, setLogLevel, serverTimestamp } = client('firebase/firestore');
 const admin = require('firebase-admin');
 
 const projectId = 'demo-safespace';
@@ -37,7 +37,19 @@ async function check() {
   await denied(setDoc(profile, { tier: 'free' }));
   await policy.set({ mode: 'preview' });
   await denied(setDoc(profile, { tier: 'free', developer: true }));
-  await setDoc(profile, { firstName: 'Alice', tier: 'free', emergencyContact: null });
+  const valid = { firstName: 'આશા', lastName: "O'Connor", gender: 'Female', tier: 'free',
+    email: 'alice@example.org', emergencyContact: null, createdAt: serverTimestamp(),
+    agreedToTermsAt: serverTimestamp() };
+  for (const invalid of [{ email: 'other@example.org' }, { createdAt: 'yesterday' },
+    { firstName: '<b>name</b>' }, { lastName: { value: 'invalid' } }, { emergencyContact: '1234567extra' }]) {
+    await denied(setDoc(profile, { ...valid, ...invalid }));
+  }
+  await setDoc(profile, valid);
+  await updateDoc(profile, { firstName: 'अनुष्का', lastName: 'D’Souza', emergencyContact: '1234567890' });
+  for (const invalid of [{ firstName: ['Alice'] }, { firstName: 'A'.repeat(81) }, { lastName: 'a\nb' },
+    { gender: 'unrecognized' }, { emergencyContact: 1234567890 }, { firstName: 'A;B' }]) {
+    await denied(updateDoc(profile, invalid));
+  }
   await updateDoc(profile, { firstName: 'A' });
   await denied(updateDoc(profile, { isDeveloper: true }));
   await denied(updateDoc(profile, { tier: 'ultimate' }));

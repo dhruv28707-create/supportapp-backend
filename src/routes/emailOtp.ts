@@ -1,5 +1,6 @@
 import { randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import nodemailer from 'nodemailer';
+import { validAuthEmail } from '../utils/authEmail';
 import { NextFunction, Response } from 'express';
 import { auth, db } from '../config/firebaseAdmin';
 import type { AuthenticatedRequest } from '../middleware/authMiddleware';
@@ -23,7 +24,7 @@ async function allowLegacyClients(): Promise<boolean> {
 }
 
 function session(user: Identity) {
-  if (!user.authTime || !user.provider || !user.email || /[\r\n,;<>]/.test(user.email)) {
+  if (!user.authTime || !user.provider || !validAuthEmail(user.email)) {
     throw new Error('Sign-in with email required');
   }
   return db.collection('users').doc(user.uid).collection('otpSessions').doc(String(user.authTime));
@@ -102,6 +103,10 @@ export async function otpHandler(req: AuthenticatedRequest, res: Response) {
     const action = req.body?.action;
     if (!['start', 'verify', 'resend'].includes(action)) {
       res.status(400).json({ error: 'Invalid action.' });
+      return;
+    }
+    if (action === 'verify' && (typeof req.body.code !== 'string' || !/^[A-Za-z0-9]{6}$/.test(req.body.code))) {
+      res.status(400).json({ error: 'Enter the six letters and numbers from your email.' });
       return;
     }
     const ref = session(user);

@@ -24,6 +24,21 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 describe('server authentication budgets', () => {
+  it('rejects malformed auth input before counter writes', async () => {
+    for (const email of ['<b>user</b>@example.org', 'a..b@example.org', 'a@-bad.example',
+      'a@b.org\n', 'a,b@c.org', 'x'.repeat(65) + '@example.org', 'a@example.org;other@example.org']) {
+      expect((await attempt('register', email)).status).toBe(400);
+    }
+    for (const body of [
+      { provider: 'password', email: { value: 'user@example.org' } },
+      { provider: 'google', email: 'user@example.org' },
+      { provider: 'password', email: 'user@example.org', role: 'admin' },
+    ]) {
+      expect((await request(app).post('/api/auth/attempt').send({ action: 'login', ...body })).status).toBe(400);
+    }
+    expect(mockDb.paths().filter(path => path.startsWith('otpLimits/'))).toHaveLength(0);
+    expect((await attempt('login', "o'connor+test@example.org")).status).toBe(204);
+  });
   it.each([['login', 5, 600], ['register', 3, 3600], ['reset', 3, 3600]] as const)(
     'limits concurrent %s calls and permits retry after expiry', async (action, max, seconds) => {
       const results = await Promise.all(Array.from({ length: max + 1 }, () => attempt(action)));

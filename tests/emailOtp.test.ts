@@ -30,6 +30,14 @@ beforeEach(async () => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 describe('email gate', () => {
+  it('rejects non-string or malformed codes without granting access or sending mail', async () => {
+    for (const code of [['ABC123'], { value: 'ABC123' }, 'abc1234', '<b>hi</b>', 123456]) {
+      const result = await request(app).post('/api/auth/otp').set(authHeader()).send({ action: 'verify', code });
+      expect(result.status).toBe(400);
+    }
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect((await age()).status).toBe(403);
+  });
   it.each(['password', 'google.com'])('binds approval to a %s login', async provider => {
     const user = { ...identity, firebase: { sign_in_provider: provider } };
     mockAuth.verifyIdToken.mockResolvedValue(user);

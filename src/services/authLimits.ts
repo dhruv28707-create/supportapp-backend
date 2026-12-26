@@ -3,6 +3,7 @@ import { isIP } from 'node:net';
 import type { Request, Response } from 'express';
 import { db } from '../config/firebaseAdmin';
 import { extractClientIp } from '../utils/request';
+import { validAuthEmail } from '../utils/authEmail';
 
 export const minute = 60_000;
 export const hour = 60 * minute;
@@ -45,8 +46,8 @@ export async function authAttemptHandler(req: Request, res: Response) {
   if ((action !== 'login' && action !== 'register' && action !== 'reset') ||
       (provider !== 'password' && provider !== 'google') ||
       (action === 'reset' && provider !== 'password') ||
-      (provider === 'password' && (typeof email !== 'string' || email.length > 320 ||
-        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())))) {
+      Object.keys(req.body).some(key => !['action', 'provider', 'email'].includes(key)) ||
+      (provider === 'google' ? email !== undefined : !validAuthEmail(email))) {
     res.status(400).json({ error: 'Invalid sign-in request.' });
     return;
   }
