@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import request from 'supertest';
+import { MockDocRef } from './mocks/mockFirestore';
 import crypto from 'crypto';
 import {
   primeAuth,
@@ -573,6 +574,20 @@ describe('DELETE /api/account', () => {
     const res = await request(app).delete('/api/account').set(authHeader());
     expect(res.status).toBe(409);
     expect(res.body.code).toBe('active_subscription');
+    expect(mockAuth.deleteUser).not.toHaveBeenCalled();
+    expect(mockAuth.revokeRefreshTokens).not.toHaveBeenCalled();
+  });
+
+  it('leaves Auth and user data intact if the subscription transaction fails', async () => {
+    primeAuth('u1');
+    mockDb.set('users/u1', { name: 'x' }, false);
+    const transaction = vi.spyOn(mockDb, 'runTransaction').mockRejectedValueOnce(new Error('unavailable'));
+    const res = await request(app).delete('/api/account').set(authHeader());
+    transaction.mockRestore();
+    expect(res.status).toBe(500);
+    expect(mockDb.get('users/u1')).toBeDefined();
+    expect(mockAuth.deleteUser).not.toHaveBeenCalled();
+    expect(mockAuth.revokeRefreshTokens).not.toHaveBeenCalled();
   });
 
   it('wipes all data for a free user and revokes + deletes auth', async () => {
@@ -583,7 +598,12 @@ describe('DELETE /api/account', () => {
     mockDb.collection('chats').doc('c1').set({ uid: 'u1', text: 'hi' }, { merge: false });
     mockDb.collection('rateLimits').doc('chat:u1').set({ count: 5 }, { merge: false });
 
+    const reads = vi.spyOn(MockDocRef.prototype, 'get');
     const res = await request(app).delete('/api/account').set(authHeader());
+    // One developer lookup, then one transactional eligibility check and delete.
+    const subscriptionReads = reads.mock.contexts.filter(ref => ref.path === 'subscriptions/u1');
+    reads.mockRestore();
+    expect(subscriptionReads).toHaveLength(2);
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
     expect(res.body.deleted.subscription).toBe(true);

@@ -65,17 +65,25 @@ export interface DeletionSummary {
   durationMs: number;
 }
 
-/** Deletes or anonymizes all server-side data tied to the user. */
-export async function deleteAccountData(uid: string): Promise<DeletionSummary> {
-  // Re-check inside the wipe path: a grant racing the route's 409 check must
-  // still block instead of wiping an active payer.
-  const activeExpiry = await getActiveSubscriptionExpiry(uid);
-  if (activeExpiry) {
-    throw new DeletionBlockedError(activeExpiry);
-  }
+// Firestore retries the transaction if a paid grant races the check.
+// Start the wipe only after commit. Leave the durable trialGuards ledger
+// intact so deleting and re-registering cannot reset the free trial.
+export async function deleteAccountData(uid: string): Promise<{ cleanup: Promise<DeletionSummary> }> {
+  const ref = db.collection(SUBSCRIPTIONS_COLLECTION).doc(uid);
+  const subscriptionDeleted = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) return false;
+    const activeExpiry = getActiveSubscriptionExpiry(snap.data() || {});
+    if (activeExpiry) throw new DeletionBlockedError(activeExpiry);
+    tx.delete(ref);
+    return true;
+  });
+  return { cleanup: wipeRemainingData(uid, subscriptionDeleted) };
+}
 
+async function wipeRemainingData(uid: string, subscriptionDeleted: boolean): Promise<DeletionSummary> {
   const summary: DeletionSummary = {
-    subscriptionDeleted: false,
+    subscriptionDeleted,
     userDocDeleted: false,
     pendingPaymentsDeleted: 0,
     paymentsAnonymized: 0,
@@ -84,25 +92,6 @@ export async function deleteAccountData(uid: string): Promise<DeletionSummary> {
     durationMs: 0,
   };
   const startedAt = Date.now();
-
-  // 1) Subscription doc. Check existence so the summary stays accurate.
-  // NOTE: the durable trialGuards ledger is deliberately NOT deleted here —
-  // it is what makes the once-ever free trial survive account deletion +
-  // same-email re-signup (anti-churn). It holds no user content, only
-  // billing-integrity flags.
-  const deleteSubscription = (async () => {
-    try {
-      const snap = await db.collection(SUBSCRIPTIONS_COLLECTION).doc(uid).get();
-      if (!snap.exists) return;
-      await db.collection(SUBSCRIPTIONS_COLLECTION).doc(uid).delete();
-      summary.subscriptionDeleted = true;
-    } catch (error) {
-      console.error(
-        `[delete-account] Failed to delete subscription for uid=${uid.slice(0, 8)}:`,
-        error
-      );
-    }
-  })();
 
   // 2) users/{uid} profile doc AND everything nested under it. The app stores
   // chats at users/{uid}/conversations/{id}/messages/{id}; Firestore never
@@ -205,7 +194,6 @@ export async function deleteAccountData(uid: string): Promise<DeletionSummary> {
       phaseTimes[name] = Date.now() - startedAt;
     });
   await Promise.all([
-    timed('subscription', deleteSubscription),
     timed('userTree', deleteUserTree),
     timed('payments', cleanupPayments),
     timed('legacyChats', cleanupChats),
@@ -389,11 +377,7 @@ export async function revokeUserTokens(uid: string): Promise<boolean> {
  * Active paid term blocking deletion, as an ISO expiry string (else null).
  * Cancelled, trial, free, and expired terms never block.
  */
-export async function getActiveSubscriptionExpiry(uid: string): Promise<string | null> {
-  const snap = await db.collection(SUBSCRIPTIONS_COLLECTION).doc(uid).get();
-  if (!snap.exists) return null;
-
-  const data = snap.data() || {};
+function getActiveSubscriptionExpiry(data: FirebaseFirestore.DocumentData): string | null {
   if (!data.plan || data.plan === 'free') return null;
   if (normalizeStatus(data.status) === 'cancelled') return null;
   if (data.isTrial === true) return null;

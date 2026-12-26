@@ -5,7 +5,6 @@ import { consumeRateLimit, RateLimitExceededError } from '../services/rateLimitS
 import {
   DeletionBlockedError,
   deleteAccountData,
-  getActiveSubscriptionExpiry,
   revokeUserTokens,
 } from '../services/accountDeletionService';
 import { isDeveloperAccount } from '../services/developerService';
@@ -48,42 +47,11 @@ export async function deleteAccountHandler(
     console.error('[delete-account] Rate limit check failed:', error);
   }
 
-  // The subscription check must never take the request down: on a Firestore
-  // failure we log and continue best-effort instead of returning 500.
-  let activeExpiry: string | null = null;
-  try {
-    activeExpiry = await getActiveSubscriptionExpiry(uid);
-  } catch (error) {
-    console.error(
-      `[delete-account] Subscription check failed for uid=${uid.slice(0, 8)}; proceeding best-effort:`,
-      error
-    );
-  }
-
-  if (activeExpiry) {
-    res.status(409).json({
-      error:
-        'Your subscription is still active. Cancel it or contact support before deleting your account.',
-      code: 'active_subscription',
-      expiresAt: activeExpiry,
-    });
-    return;
-  }
-
   try {
     const requestStartedAt = Date.now();
-
-    // Auth deletion runs CONCURRENTLY with the Firestore wipe, not after it.
-    // Previously it ran last, so a slow chat purge (30s/probe, 60s Vercel
-    // budget) or a client timeout could kill the function before
-    // auth.deleteUser() ever ran: tokens were revoked (user looks logged
-    // out) but the Firebase Auth record survived, so the same Google email
-    // could sign straight back into the same uid. Starting the delete early
-    // gives it a head start, and a failed delete now fails the request
-    // instead of returning a lying success:true.
-    // (Auth for this request was already verified, so mid-request revocation
-    // can't invalidate our own invocation.)
-    const dataCleanupPromise = deleteAccountData(uid);
+    // Wait for the subscription guard, then run Auth removal alongside
+    // the wipe so a slow chat purge cannot delay deleting the Auth record.
+    const { cleanup: dataCleanupPromise } = await deleteAccountData(uid);
     const tokensRevokedPromise = revokeUserTokens(uid);
     const authDeletePromise = (async (): Promise<boolean> => {
       try {
@@ -175,7 +143,11 @@ export async function deleteAccountHandler(
     });
   } catch (error) {
     if (error instanceof DeletionBlockedError) {
-      res.status(409).json({ error: error.message, expiresAt: error.expiresAt });
+      res.status(409).json({
+        error: 'Your subscription is still active. Cancel it or contact support before deleting your account.',
+        code: 'active_subscription',
+        expiresAt: error.expiresAt,
+      });
       return;
     }
     console.error('[delete-account] Deletion failed:', error);
