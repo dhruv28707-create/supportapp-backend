@@ -601,7 +601,9 @@ describe('DELETE /api/account', () => {
     const reads = vi.spyOn(MockDocRef.prototype, 'get');
     const res = await request(app).delete('/api/account').set(authHeader());
     // One developer lookup, then one transactional eligibility check and delete.
-    const subscriptionReads = reads.mock.contexts.filter(ref => ref.path === 'subscriptions/u1');
+    const subscriptionReads = reads.mock.contexts.filter(
+      ref => ref instanceof MockDocRef && ref.path === 'subscriptions/u1'
+    );
     reads.mockRestore();
     expect(subscriptionReads).toHaveLength(2);
     expect(res.status).toBe(200);
