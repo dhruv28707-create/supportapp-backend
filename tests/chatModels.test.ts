@@ -9,6 +9,22 @@ import { buildSystemPrompt, chatLanguage } from '../src/services/promptService';
 // Normal test runs never use real keys or send messages over the network.
 const live = process.env.npm_lifecycle_event === 'test:models';
 const models = [CHAT_MODELS.primary, CHAT_MODELS.fallback, CHAT_MODELS.final];
+
+it.each([
+  ['Mother', 'Tell me a story', 'bedtime story'],
+  ['Stranger', 'Adventure', 'standalone genre'],
+  ['Best Friend', 'Tell me a small story', 'Avoid a forced punchline'],
+  ['Best Friend', 'Yaar mujhe ek kahani sunao', 'ye sunke achha laga'],
+  ['Mother', 'Aaje mane ek varta kaho', 'Mix the languages naturally'],
+])('keeps %s story requests direct (%s)', (persona, message, cue) => {
+  const prompt = buildSystemPrompt(persona, undefined, [], message);
+  expect(prompt).toContain('start the story immediately');
+  expect(prompt).toContain(cue);
+  expect(prompt).not.toContain('First write one short, warm ENGLISH sentence');
+  const urgent = buildSystemPrompt(persona, undefined, ['self_harm'], message);
+  expect(urgent).not.toContain('start the story immediately');
+  expect(urgent).toContain('SAFETY ALERT FOR THIS REPLY');
+});
 const samples = [
   ['Hinglish', 'Bhai, interview mein blank ho gaya. Ab lag raha hai sabko disappoint kar diya.', 'Brother'],
   ['Gujlish', 'Bhai, aaje friends mane bolavya vagar movie jova gaya. Mane left out lage chhe, advice nathi joiti.', 'Brother'],
