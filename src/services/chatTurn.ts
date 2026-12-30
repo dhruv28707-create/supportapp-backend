@@ -6,7 +6,7 @@ const validId = (id: unknown): id is string =>
   typeof id === 'string' && /^[a-zA-Z0-9_-]{6,100}$/.test(id) && !id.startsWith('__');
 
 export function validTurn(id: unknown, thread: unknown, anonymous: boolean) {
-  return validId(id) && (anonymous ? thread === undefined : validId(thread));
+  return validId(id) && !id.startsWith('reply-') && (anonymous ? thread === undefined : validId(thread));
 }
 
 // Private metadata under the account. Only normal conversations have a saved
@@ -15,14 +15,16 @@ export class ChatTurn {
   private readonly owner = randomUUID();
   private readonly ref;
   private readonly thread;
+  private readonly question;
   private readonly answer;
   private readonly fingerprint;
   private held = false;
   constructor(uid: string, id: string, thread: string | undefined, private personality: string,
-    private path: string | undefined, input: unknown) {
+    private path: string | undefined, input: unknown, private message: string) {
     const user = db.collection('users').doc(uid);
     this.ref = user.collection('chatTurns').doc(id);
     this.thread = thread ? user.collection('conversations').doc(thread) : undefined;
+    this.question = this.thread?.collection('messages').doc(id);
     this.answer = this.thread?.collection('messages').doc('reply-' + id);
     this.fingerprint = createHash('sha256').update(JSON.stringify([uid, id, thread, personality, path, input])).digest('hex');
   }
@@ -55,12 +57,25 @@ export class ChatTurn {
     return data;
   }
 
-  write(tx: Transaction, reply: string | undefined, recovered: boolean) {
-    if (reply && this.thread && this.answer) {
+  async write(tx: Transaction, reply: string | undefined, recovered: boolean) {
+    if (reply && this.thread && this.answer && this.question) {
+      // A local Firestore event can precede a rejected or delayed client batch.
+      const missing = !(await tx.get(this.question)).exists;
+      const newThread = missing && !(await tx.get(this.thread)).exists;
       const now = new Date();
+      const createdAt = new Date(now.getTime() - 1);
+      const personality = this.personality === 'Guide' && this.path ? 'Guide_' + this.path : this.personality;
+      if (missing) {
+        tx.set(this.question, { text: this.message, content: this.message, sender: 'user', role: 'user',
+          personality, ...(this.path ? { religionSubType: this.path } : {}), createdAt });
+      }
       tx.set(this.answer, { text: reply, content: reply, sender: 'ai', role: 'assistant',
         personality: this.personality, ...(this.path ? { religionSubType: this.path } : {}), createdAt: now });
-      tx.set(this.thread, { lastMessage: reply, updatedAt: now, messageCount: FieldValue.increment(1) }, { merge: true });
+      const title = this.message.replace(/\s+/g, ' ').trim();
+      tx.set(this.thread, {
+        ...(newThread ? { title: title.length > 48 ? title.slice(0, 48) + '...' : title, personality, createdAt } : {}),
+        lastMessage: reply, updatedAt: now, messageCount: FieldValue.increment(missing ? 2 : 1),
+      }, { merge: true });
     }
     tx.set(this.ref, { owner: null, until: 0, charged: true, complete: Boolean(reply), recovered }, { merge: true });
   }

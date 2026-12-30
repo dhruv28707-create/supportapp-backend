@@ -73,6 +73,50 @@ it.each([true, false])('screens provider output before delivery, storage and rep
   expect(count()).toBe(1);
 });
 
+const threadPath = 'users/u1/conversations/thread-001';
+
+it.each(['Father', 'Mother', 'Brother', 'Sister', 'Best Friend', 'Mentor', 'Guide_spiritual', 'Guide_humanity'])(
+  'saves both sides once if the device write is missing for %s', async personality => {
+    mockDb.set('subscriptions/u1', { plan: 'ultimate', lastResetAt: Date.now(),
+      expiresAt: Date.now() + 86400000, messageCount: 0 }, false);
+    mockFetch.mockResolvedValueOnce(new Response('data: {"choices":[{"delta":{"content":"Here with you."}}]}\n\ndata: [DONE]\n\n'));
+    const body = { ...turn, personality };
+    expect((await send(body, true)).text).toContain('"historySaved":true');
+    expect((await send(body)).body.reply).toBe('Here with you.');
+    const question = mockDb.get(threadPath + '/messages/turn-001');
+    const reply = mockDb.get(threadPath + '/messages/reply-turn-001');
+    expect(question).toMatchObject({ sender: 'user', role: 'user', text: turn.message, content: turn.message, personality });
+    expect(reply).toMatchObject({ sender: 'ai', text: 'Here with you.' });
+    expect(Number(question?.createdAt)).toBeLessThan(Number(reply?.createdAt));
+    expect(mockDb.get(threadPath)).toMatchObject({ personality, title: turn.message, messageCount: 2 });
+    expect(count()).toBe(1);
+  });
+
+it('keeps an existing client message and thread metadata intact', async () => {
+  const existing = { role: 'user', text: turn.message, createdAt: new Date(1234) };
+  mockDb.set(threadPath, { title: 'Original', messageCount: 5 }, false);
+  mockDb.set(threadPath + '/messages/turn-001', existing, false);
+  mockFetch.mockResolvedValueOnce(answer());
+  expect((await send()).body.historySaved).toBe(true);
+  expect(mockDb.get(threadPath + '/messages/turn-001')).toEqual(existing);
+  expect(mockDb.get(threadPath)).toMatchObject({ title: 'Original', messageCount: 6 });
+});
+
+it('fills in a missing follow-up without replacing the conversation title or double charging', async () => {
+  mockDb.set(threadPath, { title: 'Original', personality: 'Brother', messageCount: 4 }, false);
+  mockFetch.mockResolvedValueOnce(answer());
+  expect((await send()).body.historySaved).toBe(true);
+  expect((await send()).body.historySaved).toBe(true);
+  expect(mockDb.get(threadPath)).toMatchObject({ title: 'Original', personality: 'Brother', messageCount: 6 });
+  expect(mockDb.get(threadPath + '/messages/turn-001')?.text).toBe(turn.message);
+  expect(count()).toBe(1);
+});
+
+it('keeps user turns out of the server reply ID range', async () => {
+  expect((await send({ ...turn, turnId: 'reply-turn-001' })).status).toBe(400);
+  expect(mockFetch).not.toHaveBeenCalled();
+});
+
 it('replays the last allowance after a lost stream completion without another charge', async () => {
   const limit = PLAN_CONFIG[DEFAULT_PLAN].limit;
   mockDb.set('subscriptions/u1', { plan: DEFAULT_PLAN, trialUsed: true, lastResetAt: Date.now(),
@@ -84,7 +128,7 @@ it('replays the last allowance after a lost stream completion without another ch
   const retry = await send(math, true);
   expect(retry.body.reply).toBe('121,931,812,224');
   expect(count()).toBe(limit);
-  expect(mockDb.get('users/u1/conversations/thread-001')?.messageCount).toBe(1);
+  expect(mockDb.get(threadPath)?.messageCount).toBe(2);
   expect((await send({ ...math, turnId: 'turn-002' })).status).toBe(429);
 });
 

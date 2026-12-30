@@ -804,7 +804,8 @@ async function handleChatSend(
   const quotaConfig = PLAN_CONFIG[planState.plan];
   const atLimit = !planState.unlimited && planState.messageCount >= quotaConfig.limit;
   const turn = body.turnId
-    ? new ChatTurn(uid, body.turnId, body.threadId, personality, religionSubType, conversationHistory)
+    ? new ChatTurn(uid, body.turnId, body.threadId, personality, religionSubType, conversationHistory,
+        blocked ? '[Message hidden by safety filter]' : trimmed)
     : undefined;
   let resumed = false;
   if (turn) {

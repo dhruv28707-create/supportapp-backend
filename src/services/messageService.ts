@@ -402,7 +402,7 @@ export async function consumeMessage(
     async (tx): Promise<{ nextRefreshAt: number; plan: PlanType } | null> => {
       const receipt = await turn?.read(tx);
       if (developer || receipt?.charged) {
-        turn?.write(tx, reply, Boolean(receipt?.complete && reply));
+        await turn?.write(tx, reply, Boolean(receipt?.complete && reply));
         return null;
       }
       const rawState = await resolveSubscriptionState((reference) => tx.get(reference), uid, now);
@@ -410,7 +410,7 @@ export async function consumeMessage(
       // Premium state arrived mid-flight (grant or developer flag racing this
       // consume): never write a counter for it.
       if (expired.isDeveloper || expired.unlimited) {
-        turn?.write(tx, reply, false);
+        await turn?.write(tx, reply, false);
         return null;
       }
 
@@ -451,8 +451,9 @@ export async function consumeMessage(
         fields.isTrial = false;
         fields.trialEndsAt = null;
       }
+      // Finish transcript reads before the first transaction write.
+      await turn?.write(tx, reply, false);
       tx.set(subRef, fields, { merge: true });
-      turn?.write(tx, reply, false);
       return null;
     }
   );
