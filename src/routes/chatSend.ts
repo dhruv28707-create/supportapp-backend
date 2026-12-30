@@ -30,6 +30,7 @@ import {
 import { ensureAutoTrial } from '../services/autoTrailService';
 import { consumeRateLimit, RateLimitExceededError } from '../services/rateLimitService';
 import { db } from '../config/firebaseAdmin';
+import { waitUntil } from '@vercel/functions';
 import { AuthenticatedRequest } from '../middleware/authMiddleware';
 import { extractClientIp } from '../utils/request';
 import { logAppEvent, writeAppLog } from '../services/logService';
@@ -543,14 +544,40 @@ export function prefetchChatPlan(req: AuthenticatedRequest, res: Response, next:
   next();
 }
 
-export async function chatSendHandler(req: Request, res: Response): Promise<void> {
-  // Abort when the client hangs up so abandoned requests don't burn AI
-  // tokens or quota. Listens on the response: on serverless runtimes the
-  // request socket emits 'close' after the body is read (not on disconnect),
-  // so a req.socket listener would abort every request.
+export async function stopChatHandler(req: Request, res: Response): Promise<void> {
+  const { turnId, threadId } = req.body ?? {};
+  if (!validTurn(turnId, threadId, false)) {
+    res.status(400).end();
+    return;
+  }
+  const uid = (req as AuthenticatedRequest).user!.uid;
+  const ref = db.collection('users').doc(uid).collection('chatTurns').doc(turnId);
+  try {
+    // Race the same owner check used by the atomic transcript/quota commit.
+    await db.runTransaction(async tx => {
+      const data = (await tx.get(ref)).data();
+      if (data?.owner && data.threadId === threadId && !data.charged) {
+        tx.set(ref, { stopped: true, owner: null, until: 0 }, { merge: true });
+      }
+    });
+    res.status(204).end();
+  } catch {
+    res.status(503).end();
+  }
+}
+
+export function chatSendHandler(req: Request, res: Response): Promise<void> {
+  // Only saved, idempotent turns can finish independently of the transport.
+  const persist = validTurn(req.body?.turnId, req.body?.threadId, false);
+  const task = runChat(req, res, persist);
+  if (persist) waitUntil(task);
+  return task;
+}
+
+async function runChat(req: Request, res: Response, persist: boolean): Promise<void> {
   const clientGone = new AbortController();
   const onResponseClose = () => {
-    if (!res.writableEnded) clientGone.abort();
+    if (!persist && !res.writableEnded) clientGone.abort();
   };
   res.on('close', onResponseClose);
   const session: { turn?: ChatTurn } = {};
@@ -870,7 +897,7 @@ async function handleChatSend(
   ];
 
   // --- Streaming fast path (?stream=1 or SSE accept) ---
-  if (wantsStream(req)) {
+  if (wantsStream(req) && !res.destroyed) {
     await handleStreamedChat(res, {
       turn,
       directReply,
@@ -1039,8 +1066,7 @@ async function handleStreamedChat(res: Response, ctx: StreamContext): Promise<vo
   };
   let firstTokenAt = 0;
   try {
-    // Once a keyed stream starts, complete it so a reconnect can recover the
-    // same answer even when the original transport vanished mid-sentence.
+    const saved = ctx.turn && !isStranger;
     const generation = new AbortController();
     const stopBeforeFirstToken = () => { if (!fullReply) generation.abort(); };
     const signal = ctx.turn ? generation.signal : clientGoneSignal;
@@ -1050,12 +1076,13 @@ async function handleStreamedChat(res: Response, ctx: StreamContext): Promise<vo
       if (first) firstTokenAt = Date.now();
       fullReply += token;
       pendingText += token;
+      if (saved) return;
       const remaining = 40 - (Date.now() - lastFlushAt);
       if (first || remaining <= 0) flushText();
       else if (!flushTimer) flushTimer = setTimeout(flushText, remaining);
     });
     clientGoneSignal.removeEventListener('abort', stopBeforeFirstToken);
-    flushText();
+    if (!saved) flushText();
 
     if (clientGoneSignal.aborted) {
       // Tokens were already streamed (provider billed, user saw value), so
@@ -1118,9 +1145,7 @@ async function handleStreamedChat(res: Response, ctx: StreamContext): Promise<vo
       },
     });
 
-    // Persist quota before closing the stream so serverless freeze can't
-    // drop the write. Tokens already streamed, so this only delays `done`
-    // by one Firestore write.
+    // A Stop that wins the commit must not expose an uncharged saved answer.
     try {
       await consumeMessage(uid, isDeveloper, ctx.turn, fullReply);
     } catch (error: unknown) {
@@ -1136,6 +1161,7 @@ async function handleStreamedChat(res: Response, ctx: StreamContext): Promise<vo
       }
     }
 
+    if (saved) flushText();
     sendEvent({
       done: true,
       ...(ctx.turn && !isStranger ? { historySaved: true } : {}),

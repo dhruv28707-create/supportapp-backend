@@ -14,6 +14,8 @@ class FakeResponse extends EventEmitter {
   payload: unknown = null;
   writableEnded = false;
   destroyed = false;
+  writeHead(code: number) { this.statusCode = code; }
+  write() { throw new Error('Unexpected write to closed stream'); }
 
   status(code: number): this {
     this.statusCode = code;
@@ -44,6 +46,36 @@ beforeEach(() => {
 });
 
 describe('chatSendHandler disconnect detection', () => {
+  it.each([false, true])('finishes a saved turn after app exit and replays once (stream=%s)', async stream => {
+    primeAuth('u1');
+    const req = { ...makeServerlessRequest(new EventEmitter()), query: { stream: stream ? '1' : '0' },
+      body: { message: 'Hello', personality: 'Brother', threadId: 'thread-001', turnId: 'turn-001' } };
+    let finish!: (response: Response) => void;
+    mockFetch.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+    const send = (res: FakeResponse) => chatSendHandler(req as never, res as never);
+    const closed = new FakeResponse();
+    const pending = send(closed);
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    closed.destroyed = true;
+    closed.emit('close');
+    const retry = new FakeResponse();
+    await send(retry);
+    expect(retry.payload).toMatchObject({ code: 'turn_pending' });
+    expect(mockDb.get('subscriptions/u1')?.messageCount ?? 0).toBe(0);
+    finish(stream ? new Response('data: {"choices":[{"delta":{"content":"Here with you."}}]}\n\ndata: [DONE]\n\n')
+      : jsonResponse({ choices: [{ message: { content: 'Here with you.' } }] }));
+    await pending;
+    const replay = new FakeResponse();
+    await send(replay);
+    expect(replay.payload).toMatchObject({ historySaved: true, reply: 'Here with you.' });
+    const path = 'users/u1/conversations/thread-001';
+    expect(mockDb.get(path + '/messages/turn-001')).toMatchObject({ sender: 'user', text: 'Hello' });
+    expect(mockDb.get(path + '/messages/reply-turn-001')).toMatchObject({ sender: 'ai', text: 'Here with you.' });
+    expect(mockDb.get(path)?.messageCount).toBe(2);
+    expect(mockDb.get('subscriptions/u1')?.messageCount).toBe(1);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
   it('still answers when the request socket closes early (serverless runtimes)', async () => {
     primeAuth('u1');
     mockFetch.mockResolvedValue(jsonResponse({ choices: [{ message: { content: 'hey' } }] }));

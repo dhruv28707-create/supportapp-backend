@@ -41,9 +41,9 @@ export class ChatTurn {
       }
       // Stranger cannot replay stored content. Permit one recovery generation
       // for the identical request, without spending another quota unit.
-      if (data?.recovered) return { code: 'turn_removed' };
+      if (data?.recovered || data?.stopped) return { code: 'turn_removed' };
       if (atLimit && !data?.charged) return { code: 'limit' };
-      tx.set(this.ref, { fingerprint: this.fingerprint, owner: this.owner, until: Date.now() + 40000 },
+      tx.set(this.ref, { fingerprint: this.fingerprint, owner: this.owner, threadId: this.thread?.id ?? null, until: Date.now() + 40000 },
         { merge: true });
       return { code: 'claimed' };
     });

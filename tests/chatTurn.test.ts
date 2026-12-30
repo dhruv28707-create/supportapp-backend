@@ -12,6 +12,19 @@ const send = (body = turn, stream = false) => request(app)
 const answer = () => jsonResponse({ choices: [{ message: { content: 'Here with you.' } }] });
 const count = () => mockDb.get('subscriptions/u1')?.messageCount;
 
+it('explicit Stop cancels an active saved turn before quota and blocks a late retry', async () => {
+  let finish!: (response: Response) => void;
+  mockFetch.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+  const pending = send().then(result => result);
+  await vi.waitFor(() => expect(finish).toBeDefined());
+  await request(app).post('/api/chat/stop').set(authHeader()).send(turn).expect(204);
+  finish(answer());
+  await pending;
+  expect((await send()).body.code).toBe('turn_removed');
+  expect(count() ?? 0).toBe(0);
+  expect(mockDb.get('users/u1/conversations/thread-001/messages/reply-turn-001')).toBeFalsy();
+});
+
 beforeEach(() => {
   resetAll();
   primeAuth('u1');

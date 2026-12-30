@@ -9,7 +9,7 @@ import { requireAdultEligibility } from './middleware/adultEligibilityMiddleware
 import { getAgeEligibilityHandler, recordAgeEligibilityHandler } from './routes/ageEligibility';
 import { getUserPlanHandler } from './routes/userPlan';
 import { getUsageHandler } from './routes/usage';
-import { chatSendHandler, prefetchChatPlan } from './routes/chatSend';
+import { chatSendHandler, prefetchChatPlan, stopChatHandler } from './routes/chatSend';
 import { razorpayWebhookHandler } from './routes/razorpayWebhook';
 import { paymentOrderHandler } from './routes/paymentOrder';
 import { paymentVerifyHandler } from './routes/paymentVerify';
@@ -161,6 +161,7 @@ export function createApp(): express.Express {
   app.get('/api/user/usage', authMiddleware, requireAdultEligibility, getUsageHandler);
 
   app.post(['/api/chat', '/api/chat/send'], authMiddleware, prefetchChatPlan, requireAdultEligibility, chatSendHandler);
+  app.post('/api/chat/stop', authMiddleware, requireAdultEligibility, stopChatHandler);
 
   app.post('/api/trial/start', authMiddleware, requireAdultEligibility, trialStartHandler);
 
