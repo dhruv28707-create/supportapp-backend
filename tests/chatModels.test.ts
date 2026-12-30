@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { jsonResponse, mockDb, mockFetch, primeAuth, resetAll } from './setup';
-import { CHAT_MODELS } from '../src/constants';
+import { CHAT_MODELS, PERSONALITIES } from '../src/constants';
 import { chatSendHandler } from '../src/routes/chatSend';
 import { buildSystemPrompt, chatLanguage } from '../src/services/promptService';
 
@@ -25,12 +25,21 @@ it.each([
   expect(urgent).not.toContain('start the story immediately');
   expect(urgent).toContain('SAFETY ALERT FOR THIS REPLY');
 });
-const samples = [
+// Opt in explicitly: 8 companions x 3 languages x 2 requests x 3 models.
+const matrix = process.env.TEST_CHAT_MATRIX === '1';
+const samples = matrix ? PERSONALITIES.flatMap(personality => [
+  ['English', 'My friends went out without inviting me. I feel left out. Please just listen.', personality, 'support'],
+  ['English', 'Tell me a short adventure story about a lost kite.', personality, 'story'],
+  ['Hinglish', 'Yaar aaj friends mujhe bina bulaye ghoomne chale gaye. Bura lag raha hai, bas suno.', personality, 'support'],
+  ['Hinglish', 'Yaar mujhe ek kho gayi patang ki chhoti si adventure story sunao.', personality, 'story'],
+  ['Gujlish', 'Aaje friends mane bolavya vagar farva gaya. Mane khotu lage chhe, bas sambhal.', personality, 'support'],
+  ['Gujlish', 'Mane ek khovayeli patang ni short adventure story sambhalvi chhe.', personality, 'story'],
+]) : [
   ['Hinglish', 'Bhai, interview mein blank ho gaya. Ab lag raha hai sabko disappoint kar diya.', 'Brother'],
   ['Gujlish', 'Bhai, aaje friends mane bolavya vagar movie jova gaya. Mane left out lage chhe, advice nathi joiti.', 'Brother'],
 ];
 // Extra live calls are opt-in so the basic comparison still costs six requests.
-if (!live || process.env.TEST_ALL_PERSONAS === '1') {
+if (!matrix && (!live || process.env.TEST_ALL_PERSONAS === '1')) {
   samples.push(
     ['Gujlish', 'Mane exam ma ochha marks aavya chhe. Ghare vaat karta dar lage chhe.', 'Father'],
     ['Hinglish', 'Aaj ghar ki bahut yaad aa rahi hai, hostel mein akela lag raha hai.', 'Mother'],
@@ -134,10 +143,10 @@ it.skipIf(live)('moves to the next model after a stalled primary reaches its tim
   }
 });
 
-for (const [language, message, personality] of samples) {
+for (const [language, message, personality, task] of samples) {
   for (const [index, model] of models.entries()) {
-    if (personality !== 'Brother' && index !== 0) continue;
-    it((live ? 'live ' : 'simulated ') + personality + ' ' + language + ' through ' + model, async () => {
+    if (!matrix && personality !== 'Brother' && index !== 0) continue;
+    it((live ? 'live ' : 'simulated ') + personality + ' ' + language + ' ' + (task ?? '') + ' through ' + model, async () => {
       const seen: string[] = [];
       mockFetch.mockImplementation(async (url: string, init: RequestInit) => {
         const body = JSON.parse(String(init.body));
@@ -154,17 +163,21 @@ for (const [language, message, personality] of samples) {
         return providerFetch(endpoint, { ...init, headers, redirect: 'error' });
       });
       const result = await stream(message, personality);
-      expect(seen).toEqual(models.slice(0, index + 1));
+      if (matrix) expect(seen.at(-1)).toBe(model);
+      else expect(seen).toEqual(models.slice(0, index + 1));
+      if (live) console.log('CHAT_SAMPLE ' + JSON.stringify({ language, model, personality, task, message, ...result }));
       for (const [, init] of mockFetch.mock.calls) {
         const body = JSON.parse(init.body);
         expect(body.messages[0].content).toContain('Hinglish or Gujlish');
-        expect(body.messages[0].content).toContain(language === 'Gujlish' ? 'simple Gujlish' : 'casual Hinglish');
+        if (language !== 'English') expect(body.messages[0].content).toContain(language === 'Gujlish' ? 'simple Gujlish' : 'casual Hinglish');
+        if (task === 'story') expect(body.messages[0].content).toContain('start the story immediately');
+        if (task === 'support') expect(body.messages[0].content).toContain('No solutions');
         expect(body.messages[0].content).toContain('single gentle emoji');
         expect(body.messages.at(-1)).toEqual({ role: 'user', content: message });
       }
       if (live) {
-        console.log(JSON.stringify({ language, model, personality, message, ...result }));
         expect(result.text).not.toMatch(/[\u0900-\u097f\u0a80-\u0aff]/u);
+        if (language === 'English' || task === 'story') return;
         // Script alone would let an English-only answer pass. This is a
         // smoke check for common words, not a substitute for reading the reply.
         const speech = language === 'Gujlish'
